@@ -1,0 +1,46 @@
+{
+ "ok": true,
+ "pool": "F2Pool",
+ "ts": 1790475200,
+ "windows": [
+  "m15",
+  "day"
+ ],
+ "rates": {
+  "m15": 12509998964918.04,
+  "day": 11873456123456.5
+ },
+ "pending": 0.43125,
+ "pendingKind": "pending",
+ "paid": 1003.90106604,
+ "workers": [
+  {
+   "name": "rig-a",
+   "online": true,
+   "last": 1790475000,
+   "rates": {
+    "m15": 12510000000000,
+    "day": 11870000000000
+   }
+  },
+  {
+   "name": "rig-b",
+   "online": false,
+   "last": 1790400000,
+   "rates": {
+    "m15": 0,
+    "day": 1234500000000000
+   }
+  },
+  {
+   "name": "—",
+   "online": false,
+   "last": null,
+   "rates": {
+    "m15": 3200000000000,
+    "day": 2900000000000
+   }
+  }
+ ],
+ "partial": false
+}

@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             _ = ProStore.shared
             _ = WebLinkStore.shared   // recover identity before reading alert caches
             PriceAlertStore.shared.launch()
+            // 锁屏盯盘: the push-to-start token and the activities the worker starts.
+            PriceLiveActivity.shared.launch()
         }
         return true
     }

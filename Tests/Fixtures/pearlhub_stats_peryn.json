@@ -1,0 +1,55 @@
+{
+ "ok": true,
+ "pool": "Peryn",
+ "ts": 1793781400,
+ "windows": [
+  "hour",
+  "day"
+ ],
+ "rates": {
+  "hour": 2338240231893630,
+  "day": 2239998260683991.5
+ },
+ "pending": 0.83860819,
+ "pendingKind": "pending",
+ "paid": 24.1883303,
+ "workers": [
+  {
+   "name": "4090",
+   "online": true,
+   "last": 1793781375,
+   "rates": {
+    "hour": 290310298295937.75,
+    "day": 243450597736677.03
+   }
+  },
+  {
+   "name": "Rig001",
+   "online": true,
+   "last": 1793781335,
+   "rates": {
+    "hour": 1128381328656078.8,
+    "day": 1066801344366076.5
+   }
+  },
+  {
+   "name": "Rig003",
+   "online": true,
+   "last": 1793781319,
+   "rates": {
+    "hour": 673796205302569,
+    "day": 603578675021980.8
+   }
+  },
+  {
+   "name": "RIG004",
+   "online": false,
+   "last": 1793780989,
+   "rates": {
+    "hour": 281877764516750.1,
+    "day": 329706869490183
+   }
+  }
+ ],
+ "partial": false
+}

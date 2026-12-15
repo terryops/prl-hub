@@ -1,94 +1,94 @@
 {
-  "updated": "2026-10-14",
-  "source": "pool.kryptex.com device pages (PearlHash hashrate + power, updated 2026-10-14), cross-checked against hashrate.no and WhatToMine. Not listed there, so scaled from the old value: NVIDIA H100 and DGX Spark GB10 by the RTX 5090's gain (400/309), RTX 4060 Laptop by the desktop RTX 4060's (65/46); their watts are unchanged.",
+  "updated": "2026-12-02",
+  "source": "Pearl Fortune pool, 2026-12-02: the hashrate Pearl Fortune Miner reports per card, the median across rigs of each model (pearlhub.net /v1/gpu-hashrate, at least 3 rigs on 2 addresses; NVIDIA A100 from A100 PCIe 40GB rigs). Not seen there, so scaled from the 2026-10-14 value by a sibling's gain: RTX 5090 D and 5090 D V2 by the RTX 5090's, RTX 4080 and 4070 Ti Super by the RTX 4080 Super's (same AD103 chip), RTX 3090 Ti by the RTX 3090's. Still the 2026-10-14 figures (pool.kryptex.com device pages, H100 and DGX Spark GB10 scaled from the RTX 5090 then, RTX 4060 Laptop from the desktop RTX 4060): RTX 4060, RTX 4060 Laptop, NVIDIA B200, H100, L40S, L4, DGX Spark GB10. Watts, prices and rents are unchanged.",
   "gpus": [
     {
       "name": "RTX 5090",
-      "th": 400,
+      "th": 443,
       "watts": 525,
       "price": 2200,
       "rentDefault": 120
     },
     {
       "name": "RTX 5090 D",
-      "th": 285,
+      "th": 315,
       "watts": 525,
       "price": 2300,
       "rentDefault": 70
     },
     {
       "name": "RTX 5090 D V2",
-      "th": 283,
+      "th": 313,
       "watts": 525,
       "price": 2400,
       "rentDefault": 65
     },
     {
       "name": "RTX 5080",
-      "th": 215,
+      "th": 246,
       "watts": 260,
       "price": 1000,
       "rentDefault": 65
     },
     {
       "name": "RTX 5070 Ti",
-      "th": 179,
+      "th": 202,
       "watts": 210,
       "price": 750,
       "rentDefault": 50
     },
     {
       "name": "RTX 5070",
-      "th": 124,
+      "th": 129,
       "watts": 160,
       "price": 550,
       "rentDefault": 38
     },
     {
       "name": "RTX 5060 Ti",
-      "th": 91,
+      "th": 100,
       "watts": 110,
       "price": 430,
       "rentDefault": 27
     },
     {
       "name": "RTX 4090",
-      "th": 293,
+      "th": 339,
       "watts": 450,
       "price": 1600,
       "rentDefault": 60
     },
     {
       "name": "RTX 4090 D",
-      "th": 275,
+      "th": 302,
       "watts": 425,
       "price": 1700,
       "rentDefault": 55
     },
     {
       "name": "RTX 4080 Super",
-      "th": 203,
+      "th": 214,
       "watts": 270,
       "price": 1000,
       "rentDefault": 50
     },
     {
       "name": "RTX 4080",
-      "th": 187,
+      "th": 197,
       "watts": 270,
       "price": 900,
       "rentDefault": 44
     },
     {
       "name": "RTX 4070 Ti Super",
-      "th": 167,
+      "th": 176,
       "watts": 220,
       "price": 800,
       "rentDefault": 42
     },
     {
       "name": "RTX 4070 Super",
-      "th": 125,
+      "th": 149,
       "watts": 195,
       "price": 600,
       "rentDefault": 32
@@ -137,7 +137,7 @@
     },
     {
       "name": "NVIDIA A100",
-      "th": 200,
+      "th": 234,
       "watts": 400,
       "price": 12000,
       "rentDefault": 110
@@ -151,35 +151,35 @@
     },
     {
       "name": "RTX 3090",
-      "th": 125,
+      "th": 145,
       "watts": 320,
       "price": 700,
       "rentDefault": 35
     },
     {
       "name": "RTX 3090 Ti",
-      "th": 144,
+      "th": 167,
       "watts": 360,
       "price": 800,
       "rentDefault": 38
     },
     {
       "name": "RTX 3070",
-      "th": 73,
+      "th": 84,
       "watts": 170,
       "price": 300,
       "rentDefault": 22
     },
     {
       "name": "RTX 3080",
-      "th": 105,
+      "th": 109,
       "watts": 240,
       "price": 350,
       "rentDefault": 22
     },
     {
       "name": "RTX 3060 Ti",
-      "th": 61,
+      "th": 70,
       "watts": 150,
       "price": 250,
       "rentDefault": 19

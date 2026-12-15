@@ -33,6 +33,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var queue: [String: [Reply]] = [:]
     nonisolated(unsafe) private static var hitCount: [String: Int] = [:]
+    nonisolated(unsafe) private static var sent: [String: [Data]] = [:]
 
     private static func key(_ url: URL?) -> String { (url?.host ?? "") + (url?.path ?? "") }
 
@@ -48,9 +49,29 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         return hitCount[hostPath] ?? 0
     }
 
+    /// The request bodies sent to `host+path`, oldest first.
+    static func bodies(_ hostPath: String) -> [Data] {
+        lock.lock(); defer { lock.unlock() }
+        return sent[hostPath] ?? []
+    }
+
     static func reset() {
         lock.lock(); defer { lock.unlock() }
-        queue = [:]; hitCount = [:]
+        queue = [:]; hitCount = [:]; sent = [:]
+    }
+
+    /// URLSession hands a protocol the body as a stream, not `httpBody`.
+    private static func body(of request: URLRequest) -> Data {
+        if let d = request.httpBody { return d }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var out = Data(), buf = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let n = stream.read(&buf, maxLength: buf.count)
+            if n <= 0 { break }
+            out.append(buf, count: n)
+        }
+        return out
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -67,6 +88,7 @@ final class StubURLProtocol: URLProtocol, @unchecked Sendable {
         let reply = replies.count > 1 ? replies.removeFirst() : replies.first
         Self.queue[k] = replies
         Self.hitCount[k, default: 0] += 1
+        Self.sent[k, default: []].append(Self.body(of: request))
         Self.lock.unlock()
         guard let reply, let url = request.url,
               let resp = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: nil)

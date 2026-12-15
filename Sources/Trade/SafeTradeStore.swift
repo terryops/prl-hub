@@ -37,6 +37,10 @@ final class SafeTradeStore: ObservableObject {
     /// `balances` is last session's (shown dimmed) until the first fresh read lands.
     @Published private(set) var balancesAreCached = false
     @Published var ticker: STTicker?
+    /// The latest ticker of every exchange, the active one's included (= `ticker`). The
+    /// others are polled alongside 现价 so the exchange switch can show both prices — the
+    /// two often trade several percent apart — and a switch starts from a known price.
+    @Published private(set) var quotes: [TradeExchange: STTicker] = [:]
     /// Every open order (newest first), then the recent finished ones.
     @Published var orders: [STOrder] = []
     @Published var candles: [STCandle] = []
@@ -154,7 +158,7 @@ final class SafeTradeStore: ObservableObject {
         // Reset per-exchange transient state before loading the newly selected exchange.
         balances = []
         balancesAreCached = false
-        ticker = nil
+        ticker = quotes[next]   // polled for the switch; at most one tick old
         orders = []
         candles = []
         candlesPeriod = nil
@@ -330,8 +334,18 @@ final class SafeTradeStore: ObservableObject {
         let requestID = nextCandleRequestID()
         async let t: STTicker? = try? await fetchTicker(exchange: activeExchange)
         async let k: Void = loadCandles(exchange: activeExchange, period: candlePeriod, requestID: requestID)
+        async let q: Void = refreshOtherQuotes(besides: activeExchange)
         if let tick = await t, exchange == activeExchange { setTicker(tick) }
-        await k
+        await k; await q
+    }
+
+    /// The other exchanges' tickers, for the switch. A failed read keeps the last one.
+    /// Polling them also keeps their connections open, so a switch skips the handshake
+    /// (Gate's is slow: one server in Tokyo, TLS 1.2).
+    private func refreshOtherQuotes(besides active: TradeExchange) async {
+        for ex in TradeExchange.allCases where ex != active {
+            if let t = try? await fetchTicker(exchange: ex), quotes[ex] != t { quotes[ex] = t }
+        }
     }
 
     private func loadCandles(exchange ex: TradeExchange, period p: Int, requestID: Int) async {
@@ -363,10 +377,11 @@ final class SafeTradeStore: ObservableObject {
         let candlesDue = candlesPeriod != period
         let p = period, requestID = candlesDue ? nextCandleRequestID() : 0
         async let k: Void = candlesDue ? loadCandles(exchange: activeExchange, period: p, requestID: requestID) : ()
+        async let q: Void = refreshOtherQuotes(besides: activeExchange)
         if let tick = try? await fetchTicker(exchange: activeExchange), exchange == activeExchange {
             setTicker(tick)
         }
-        await m; await d; await k
+        await m; await d; await k; await q
     }
 
     /// Publish only a quote that actually changed: an identical tick every 5 s would
@@ -375,6 +390,7 @@ final class SafeTradeStore: ObservableObject {
     private func setTicker(_ t: STTicker?) {
         guard let t else { return }
         if t != ticker { ticker = t }
+        if quotes[exchange] != t { quotes[exchange] = t }
         if let last = t.last.flatMap(Double.init) { PRLPriceManager.shared.adopt(last) }
     }
 

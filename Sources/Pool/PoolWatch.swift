@@ -1,8 +1,8 @@
 import Foundation
 
-// A user-added per-miner watch = (pool, address). The pools themselves — PoolKind, and one
-// PoolMinerSource per pool that reads its per-miner API — live in Sources/WidgetShared/Pools/,
-// because the widget extension refreshes the same watches with the same parsing code.
+// A user-added per-miner watch = (pool, address). The pools themselves — PoolKind, and the
+// read through our server (PearlHubPools) — live in Sources/WidgetShared/Pools/, because the
+// widget extension refreshes the same watches with the same request.
 
 /// Normalise a pasted watch identifier for its pool, or nil when it isn't usable.
 /// Address pools take a lowercase PRL address; F2Pool takes its read-only page URL
@@ -142,16 +142,19 @@ struct WatchData {
 /// Returns nil when the work is CANCELLED (e.g. the user navigated away mid-refresh):
 /// the caller then leaves the card's current state untouched instead of flashing 失败.
 func fetchWatchData(_ w: PoolWatch, deadline: TimeInterval = 45) async -> WatchData? {
+    if w.pool.isDelisted {
+        var d = WatchData(); d.error = Loc("应 %@ 要求，我们已下架其矿池展示与数据接入。", w.pool.label); return d
+    }
     // Guard against a corrupted stored identifier, per the pool's own rules.
     guard let addr = normalizeWatchAddress(w.pool, w.address) else {
         var d = WatchData()
         d.error = w.pool.isAddressBased ? Loc("地址格式不正确") : Loc("只读页链接不正确")
         return d
     }
-    let source = w.pool.source
+    let pool = w.pool
     do {
         return WatchData(try await PoolHTTP.retrying(deadline: deadline) {
-            try await source.miner(addr, scope: .full)
+            try await pool.miner(addr)
         })
     } catch {
         if Task.isCancelled || error is CancellationError

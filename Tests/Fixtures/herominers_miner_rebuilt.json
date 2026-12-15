@@ -1,0 +1,45 @@
+{
+  "stats": {
+    "firstSeen": "1790470000",
+    "lastShare": "1790475190",
+    "shares_good": 265,
+    "hashrate": 1000000000000000,
+    "poolHashrate": 3964428679981700000,
+    "poolSoloHashrate": 168479662059930240,
+    "roundScore": 553648128,
+    "roundHashes": 553648128,
+    "networkHeight": 145040,
+    "hashrate_1h": 600000000000000,
+    "hashrate_6h": 600000000000000,
+    "hashrate_24h": 600000000000000,
+    "paid_today": "0",
+    "paid_7d": "0",
+    "soloRoundHashes": 0
+  },
+  "payments": [],
+  "workers": [
+    {
+      "name": "rig-a",
+      "hashrate": 700000000000000,
+      "solo": "false",
+      "lastShare": 1790475190,
+      "hashrate_pool": 700000000000000,
+      "hashrate_1h": 400000000000000,
+      "hashrate_6h": 400000000000000,
+      "hashrate_24h": 400000000000000
+    },
+    {
+      "name": "rig-b",
+      "hashrate": 300000000000000,
+      "solo": "false",
+      "lastShare": 1790474000,
+      "hashrate_pool": 300000000000000,
+      "hashrate_1h": 200000000000000,
+      "hashrate_6h": 200000000000000,
+      "hashrate_24h": 200000000000000
+    }
+  ],
+  "unlocked": [],
+  "unconfirmed": null,
+  "createdAt": 1790475200
+}

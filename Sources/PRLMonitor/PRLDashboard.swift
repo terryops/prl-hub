@@ -49,14 +49,12 @@ struct DashboardSection: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
 
-                // 全网走势：算力 + 难度 + 出块时间（Blockbook 区块采样）
-                NetworkChartCard()
-
-                Divider()
+                // What the user's own rigs make comes right after the market numbers it rests
+                // on; the network chart (reference) goes to the bottom.
                 HStack(spacing: Pearl.Space.sm) {
                     PearlSectionHeader(Loc("我的设备"), systemImage: "rectangle.stack.fill",
                                        subtitle: store.devices.isEmpty ? nil
-                                           : Loc("%@ 台设备 · 共 %@ 张卡（自有 %@ · 租用 %@）· 总算力 %@", "\(store.devices.count)", "\(fl.cards)", "\(fl.ownCards)", "\(fl.rentedCards)", formatHashrate(fl.pearl * 1e12)))
+                                           : Loc("%@ 台 · %@ 张卡 · %@", "\(fl.devices)", "\(fl.cards)", formatHashrate(fl.pearl * 1e12)))
                     if store.devices.isEmpty, let onAddDevice {
                         Button(action: onAddDevice) {
                             Label(Loc("添加设备"), systemImage: "plus")
@@ -65,21 +63,7 @@ struct DashboardSection: View {
                     }
                 }
 
-                VStack(alignment: .leading, spacing: Pearl.Space.xs) {
-                    cardTitle(Loc("日净利 · 设备估算"), info: Loc("按你的设备算力和电费估算"))
-                    if ready {
-                        Text(store.localSymbol + " " + f(fl.netDay * c.fx, 1)).font(.system(.largeTitle, design: .rounded).weight(.heavy))
-                            .foregroundColor(profitColor(fl.netDay)).monospacedDigit()
-                            .lineLimit(1).minimumScaleFactor(0.5)
-                        Text(store.sym(Loc("≈ $%@ / 天    ·    月 ≈ ¥%@", f(fl.netDay, 2), f(fl.netDay * c.fx * 30, 0))))
-                            .font(.callout).foregroundColor(.secondary)
-                    } else {
-                        Text("—").font(.system(.largeTitle, design: .rounded).weight(.heavy)).foregroundColor(.secondary)
-                        Text(Loc("等待联网行情…")).font(.callout).foregroundColor(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .pearlAccentCard(gradient: fl.netDay > 0 ? Pearl.positive : Pearl.negative)
+                earningsCard(fl, c, ready: ready)
 
                 // 按矿池实测到账（链上，以矿池为准）— 与上面的「设备估算」两个版本对照
                 if ready && !store.actualIncome.isEmpty {
@@ -90,7 +74,7 @@ struct DashboardSection: View {
                     let sum7  = got7.reduce(0, +)
                     let inc24: Double? = got24.isEmpty ? nil : got24.reduce(0, +)
                     let inc7: Double?  = got7.isEmpty ? nil : sum7 / 7.0
-                    let cost  = fl.powerDay + fl.rentDay   // 设备电费 + 租金 (USD/天)
+                    let cost  = fl.costDay   // 设备电费 + 托管费 + 租金 (USD/天)
                     VStack(alignment: .leading, spacing: Pearl.Space.sm) {
                         cardTitle(Loc("日净利 · 链上实收"), info: Loc("矿池实际到账（已排除自己地址间的互转）− 电费/租金"))
                         // Equal-height pair: each box stretches to the taller one.
@@ -137,25 +121,19 @@ struct DashboardSection: View {
                     .pearlCard()
                 }
 
-                StatGrid {
-                    StatCard(title: Loc("日产 PRL"), value: ready ? f(fl.prlDay, 1) : "—", sub: Loc("枚/天"))
-                    StatCard(title: Loc("日收入"), value: ready ? store.localSymbol + f(fl.revDay * c.fx, 1) : "—", sub: Loc("扣抽水·未扣电费"))
-                    StatCard(title: fl.rentDay > 0 ? Loc("日电费(自付)") : Loc("日电费"), value: store.localSymbol + f(fl.powerDay * c.fx, 1), sub: "@$" + f(c.elec, 3) + "/kWh")
-                    if fl.rentDay > 0 {
-                        StatCard(title: Loc("日租金"), value: store.localSymbol + f(fl.rentDay * c.fx, 1), sub: Loc("%@ 张租用卡", "\(fl.rentedCards)"), color: .orange)
-                        StatCard(title: Loc("自有卡"), value: Loc("%@ 张", "\(fl.ownCards)"), sub: store.sym(Loc("硬件 ¥%@", f(fl.cost * c.fx, 0))))
-                        StatCard(title: Loc("租用卡"), value: Loc("%@ 张", "\(fl.rentedCards)"), sub: store.rentCoversPower ? Loc("租金含电") : Loc("电费自付"))
-                    }
-                }
-
                 DiffProjection(store: store, fl: fl, ready: ready)
                 if store.powerBudgetEnabled {
                     PowerBar(store: store, watts: fl.watts)
                 }
+
+                // 全网走势：算力 + 难度 + 出块时间（Blockbook 区块采样）
+                NetworkChartCard()
             }
             .padding(Pearl.Space.screen)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // The fleet's figures come from the synced rigs' 24h hashrates: keep them current.
+        .onAppear { store.refreshSyncedHashrates() }
     }
 
     /// Wrap a StatCard so tapping it toggles the trend chart for that metric
@@ -196,6 +174,90 @@ struct DashboardSection: View {
         }
     }
 
+    /// What the fleet nets a day, and how: what it earns, each cost taken off, then (with
+    /// groups) what each site nets. Replaces a grid of six loose stat cards.
+    @ViewBuilder private func earningsCard(_ fl: Fleet, _ c: Config, ready: Bool) -> some View {
+        let fx = c.fx
+        VStack(alignment: .leading, spacing: Pearl.Space.xs) {
+            cardTitle(Loc("日净利 · 设备估算"), info: Loc("按你的设备算力和电费估算"))
+            if ready {
+                Text(store.localSymbol + " " + f(fl.netDay * fx, 1)).font(.system(.largeTitle, design: .rounded).weight(.heavy))
+                    .foregroundColor(profitColor(fl.netDay)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .contentTransition(.numericText())
+                Text(store.sym(Loc("≈ $%@ / 天    ·    月 ≈ ¥%@", f(fl.netDay, 2), f(fl.netDay * fx * 30, 0))))
+                    .font(.callout).foregroundColor(.secondary)
+                if !store.devices.isEmpty {
+                    Divider().padding(.vertical, Pearl.Space.xxs)
+                    ledgerRow(Loc("日产"), value: f(fl.prlDay, 1) + " PRL")
+                    ledgerRow(Loc("收入"), value: money(fl.revDay * fx),
+                              detail: c.poolFee > 0 ? Loc("扣抽水 %@%%", f(c.poolFee * 100, 1)) : nil)
+                    if fl.powerDay > 0 || fl.watts > 0 {
+                        ledgerRow(Loc("电费"), value: "−" + money(fl.powerDay * fx),
+                                  detail: store.groups.isEmpty ? store.groupTerms(nil) : nil)
+                    }
+                    if fl.hostingDay > 0 { ledgerRow(Loc("托管费"), value: "−" + money(fl.hostingDay * fx)) }
+                    if fl.rentDay > 0 {
+                        ledgerRow(Loc("租金"), value: "−" + money(fl.rentDay * fx),
+                                  detail: Loc("%@ 张租用卡", "\(fl.rentedCards)"))
+                    }
+                    if !store.groups.isEmpty { groupBreakdown }
+                }
+            } else {
+                Text("—").font(.system(.largeTitle, design: .rounded).weight(.heavy)).foregroundColor(.secondary)
+                Text(Loc("等待联网行情…")).font(.callout).foregroundColor(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .pearlAccentCard(gradient: fl.netDay > 0 ? Pearl.positive : Pearl.negative)
+    }
+
+    /// Each group's daily net (and the ungrouped devices'), largest first.
+    private struct SiteNet { let name: String; let terms: String; let net: Double }
+    @ViewBuilder private var groupBreakdown: some View {
+        let fx = store.cfg.fx
+        let rows: [SiteNet] = {
+            var out: [SiteNet] = []
+            for g in store.groups {
+                let gf = store.fleet(group: g.id)
+                if gf.devices > 0 { out.append(SiteNet(name: g.name, terms: store.groupTerms(g), net: gf.netDay)) }
+            }
+            let loose = store.fleet(group: nil)
+            if loose.devices > 0 { out.append(SiteNet(name: Loc("未分组"), terms: store.groupTerms(nil), net: loose.netDay)) }
+            return out.sorted { $0.net > $1.net }
+        }()
+        if !rows.isEmpty {
+            Divider().padding(.vertical, Pearl.Space.xxs)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                HStack(alignment: .firstTextBaseline, spacing: Pearl.Space.xs) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(r.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                        Text(r.terms).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: Pearl.Space.xs)
+                    Text(money(r.net * fx)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(profitColor(r.net))
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// "电费      −¥200.0" with an optional quiet qualifier under the label.
+    private func ledgerRow(_ title: String, value: String, detail: String? = nil) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Pearl.Space.xs) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            if let detail {
+                Text(detail).font(.caption2.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
+            }
+            Spacer(minLength: Pearl.Space.xs)
+            Text(value).font(.subheadline.weight(.medium)).monospacedDigit().lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func money(_ v: Double) -> String { (v < 0 ? "-" : "") + store.localSymbol + f(abs(v), 1) }
+
     /// Card heading: a short title on one line; how the figure is worked out sits in its ⓘ.
     @ViewBuilder private func cardTitle(_ title: String, info: String) -> some View {
         HStack(spacing: 4) {
@@ -233,7 +295,7 @@ struct DiffProjection: View {
     var ready: Bool = true
     var body: some View {
         let c = store.cfg
-        let p = project(netRev0: fl.revDay, power: fl.powerDay + fl.rentDay, monthlyPct: c.diffGrowthMonthly)
+        let p = project(netRev0: fl.revDay, power: fl.costDay, monthlyPct: c.diffGrowthMonthly)
         let netPearl = c.nethashEH * 1e6
         let share = (netPearl + fl.pearl) > 0 ? fl.pearl / (netPearl + fl.pearl) : 0
         let dilution = netPearl > 0 ? netPearl / (netPearl + fl.pearl) : 1
@@ -247,7 +309,8 @@ struct DiffProjection: View {
                                subtitle: c.diffGrowthMonthly == 0 ? Loc("难度恒定 · 线性外推")
                                                                   : Loc("难度月增 %@%% → 出币逐日衰减", f(c.diffGrowthMonthly,0)),
                                info: growthSource)
-            StatGrid {
+            // Narrower columns than the page's: the pair sits side by side inside this card.
+            StatGrid(minimum: 130) {
                 StatCard(title: Loc("30 天净利"), value: ready ? store.localSymbol+f(p.net30*c.fx,0) : "—", sub: "", color: ready && p.net30 > 0 ? .green : (ready ? .red : .secondary))
                 StatCard(title: Loc("90 天净利"), value: ready ? store.localSymbol+f(p.net90*c.fx,0) : "—", sub: "", color: ready && p.net90 > 0 ? .green : (ready ? .red : .secondary))
             }

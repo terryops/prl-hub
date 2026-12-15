@@ -27,6 +27,11 @@ struct PendingWithdrawCheck: Equatable {
 ///   beneficiary_id, otp_code, phone_code} — no address, no e-mail code.
 @MainActor
 final class WithdrawStore: ObservableObject {
+    struct Failure {
+        let title: String
+        let message: String
+    }
+
     let currency: String                     // "pearl" | "usdt"
     /// Holds the per-currency unverified-withdrawal lock (outlives this sheet).
     private let trade: SafeTradeStore
@@ -60,7 +65,8 @@ final class WithdrawStore: ObservableObject {
     @Published var codeContext: String?
     @Published var submitting = false
     @Published var needsPhoneCode = false    // revealed when the exchange asks for an SMS code
-    @Published var error: String?
+    @Published var failure: Failure?
+    @Published private(set) var statusWarning: String?
     @Published var notice: String?
     /// The key was refused for this network's IP — see UntrustedIPCard.
     @Published var ipIssue: SafeTradeIPIssue?
@@ -87,7 +93,8 @@ final class WithdrawStore: ObservableObject {
         beneficiaries = []
         bookNote = nil
         loadError = nil
-        error = nil
+        failure = nil
+        statusWarning = nil
         notice = nil
         ipIssue = nil
         await load()
@@ -112,9 +119,10 @@ final class WithdrawStore: ObservableObject {
                 : nil
         } catch {
             guard exchange == ex else { return }
+            let message = SafeTradeError.withdrawalMessage(for: error, exchange: ex)
             loadError = ex == .gate
-                ? Loc("读取 Gate 提现信息失败：%@", error.localizedDescription)
-                : Loc("读取 SafeTrade 提现信息失败：%@", error.localizedDescription)
+                ? Loc("读取 Gate 提现信息失败：%@", message)
+                : Loc("读取 SafeTrade 提现信息失败：%@", message)
         }
         loadingInfo = false
         // History and the address book are optional extras — a failure there just
@@ -141,7 +149,7 @@ final class WithdrawStore: ObservableObject {
         } catch {
             guard exchange == ex else { return }
             beneficiaries = []
-            bookNote = ex == .gate ? nil : Loc("读取 SafeTrade 地址簿失败：%@", error.localizedDescription)
+            bookNote = ex == .gate ? nil : Loc("读取 SafeTrade 地址簿失败：%@", SafeTradeError.withdrawalMessage(for: error, exchange: ex))
         }
         // Re-opened with an outcome still unknown: look again straight away.
         if unverified != nil { await verifyUnverified() }
@@ -155,7 +163,7 @@ final class WithdrawStore: ObservableObject {
         codeContext = nil
         cooldowns = [:]
         notice = nil
-        error = Loc("地址、数量或网络改了，之前的验证码已失效，请重新获取。")
+        statusWarning = Loc("地址、数量或网络改了，之前的验证码已失效，请重新获取。")
     }
 
     func network(forKey key: String?) -> STCurrencyNetwork? { networks.first { $0.blockchain_key == key } }
@@ -168,7 +176,8 @@ final class WithdrawStore: ObservableObject {
 
     func sendCode(type: String, address: String, amount: Decimal, context: String) async {
         guard let key = network?.blockchain_key, sendingCode == nil, cooldown(type) == 0 else { return }
-        sendingCode = type; error = nil; notice = nil; ipIssue = nil
+        sendingCode = type
+        failure = nil; statusWarning = nil; notice = nil; ipIssue = nil
         do {
             try await client.sendWithdrawCode(type: type, address: address, amount: amount,
                                               blockchainKey: key, currency: currency)
@@ -176,7 +185,7 @@ final class WithdrawStore: ObservableObject {
             codeContext = context
             startCooldown(type)
         } catch {
-            await present(error)
+            await present(error, title: Loc("获取验证码失败"))
         }
         sendingCode = nil
     }
@@ -189,7 +198,8 @@ final class WithdrawStore: ObservableObject {
         let ex = exchange
         let slot = unverifiedSlot
         let before = PendingWithdrawCheck(knownIDs: Set(history.map(\.id)), knownComplete: historyLoaded)
-        submitting = true; error = nil; notice = nil; ipIssue = nil
+        submitting = true
+        failure = nil; statusWarning = nil; notice = nil; ipIssue = nil
         defer { submitting = false }
         do {
             if ex == .gate {
@@ -209,11 +219,11 @@ final class WithdrawStore: ObservableObject {
         } catch SafeTradeError.withdrawUnverified {
             codeContext = nil
             trade.unverifiedWithdraws[slot] = before
-            error = SafeTradeError.withdrawUnverified.errorDescription
+            statusWarning = SafeTradeError.withdrawUnverified.errorDescription
             await verifyUnverified()
             return true
         } catch {
-            await present(error)
+            await present(error, title: Loc("提现失败"))
             return false
         }
     }
@@ -235,7 +245,7 @@ final class WithdrawStore: ObservableObject {
             history = rows
             if check.knownComplete, let hit = rows.first(where: check.isNew) {
                 trade.unverifiedWithdraws[slot] = nil
-                error = nil
+                statusWarning = nil
                 notice = Loc("提现记录里出现了这笔提现（%@ %@），已提交成功。", hit.amountText ?? "—", currency.uppercased())
                 return
             }
@@ -243,9 +253,9 @@ final class WithdrawStore: ObservableObject {
         }
         if check.knownComplete, cleanLooks >= 2 {
             trade.unverifiedWithdraws[slot] = nil
-            error = Loc("提现记录里没有新的提现，这次没有提交成功，可以重新提交。")
+            statusWarning = Loc("提现记录里没有新的提现，这次没有提交成功，可以重新提交。")
         } else {
-            error = ex == .gate
+            statusWarning = ex == .gate
                 ? Loc("暂时无法确认提现结果，请到 Gate 网站核对提现记录，或稍后点「重新核对」。")
                 : Loc("暂时无法确认提现结果，请到 SafeTrade 网站核对提现记录，或稍后点「重新核对」。")
         }
@@ -254,36 +264,36 @@ final class WithdrawStore: ObservableObject {
     /// Manual override once the user has checked on the exchange website.
     func dismissUnverified() {
         trade.unverifiedWithdraws[unverifiedSlot] = nil
-        error = nil
+        statusWarning = nil
     }
 
-    private func present(_ error: Error) async {
+    private func present(_ error: Error, title: String) async {
         let ex = exchange
+        let message: String
         if case SafeTradeError.http(_, let body) = error,
            SafeTradeError.errorKeys(body).contains(where: { $0.hasSuffix("missing_phone_code") }) {
             needsPhoneCode = true
         }
         switch (error as? SafeTradeError)?.authProblem {
         case .untrustedIP:
-            self.error = nil
+            failure = Failure(title: title, message: error.localizedDescription)
             ipIssue = SafeTradeIPIssue(ip: nil)
             if let ip = try? await (ex == .gate ? gateClient.publicIP() : client.publicIP()), exchange == ex {
                 ipIssue = SafeTradeIPIssue(ip: ip)
             }
             return
         case .other(let keys) where ex == .gate:
-            self.error = Loc("Gate 拒绝了这个 API 密钥的提现请求（%@）。请到 Gate「API 管理」为这把密钥开启「提现」权限，并绑定当前公网 IP 白名单。",
-                             keys.isEmpty ? "403" : keys.joined(separator: ", "))
-            return
+            message = Loc("Gate 拒绝了这个 API 密钥的提现请求（%@）。请到 Gate「API 管理」为这把密钥开启「提现」权限，并绑定当前公网 IP 白名单。",
+                          keys.isEmpty ? "403" : keys.joined(separator: ", "))
         case .other(let keys) where keys.contains(where: { $0.hasPrefix("authz.") }):
             // The key reads fine elsewhere (balances load), so an authz refusal here
             // means it may not withdraw: SafeTrade keys need "Enable Withdraw", which
             // in turn requires a Trusted IPs list.
-            self.error = Loc("SafeTrade 拒绝了这个 API 密钥的提现请求（%@）。到 SafeTrade「API 管理」编辑这个密钥：勾选 Enable Withdraw，并把当前网络的公网 IP 加入 Trusted IPs。", keys.joined(separator: ", "))
-            return
+            message = Loc("SafeTrade 拒绝了这个 API 密钥的提现请求（%@）。到 SafeTrade「API 管理」编辑这个密钥：勾选 Enable Withdraw，并把当前网络的公网 IP 加入 Trusted IPs。", keys.joined(separator: ", "))
         default:
-            self.error = error.localizedDescription
+            message = SafeTradeError.withdrawalMessage(for: error, exchange: ex)
         }
+        failure = Failure(title: title, message: message)
     }
 
     private var cooldownRuns: [String: UUID] = [:]

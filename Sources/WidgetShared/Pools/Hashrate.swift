@@ -35,18 +35,3 @@ extension Double {
     /// to the live rate for pools that don't report a distinct 1h figure.
     func nonZeroOr(_ fallback: Double) -> Double { self != 0 ? self : fallback }
 }
-
-/// Pool APIs are inconsistent about JSON types — amounts and timestamps arrive as strings in
-/// one field and numbers in its sibling, sometimes within one response, and F2Pool renders
-/// money with grouping commas ("1,234.5"). Decode any of those to a Double; anything else
-/// (null, an object, "nan" / "inf") reads as 0 rather than failing the whole payload.
-struct FlexDouble: Decodable, Sendable {
-    let value: Double
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if let d = try? c.decode(Double.self) { value = d }
-        else if let s = try? c.decode(String.self),
-                let d = Double(s.replacingOccurrences(of: ",", with: "")), d.isFinite { value = d }
-        else { value = 0 }
-    }
-}

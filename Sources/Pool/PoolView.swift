@@ -227,7 +227,8 @@ private struct WatchSheet: View {
         self.store = store
         self.walletAddress = walletAddress
         editingID = draft.editingID
-        _newPool = State(initialValue: draft.pool)
+        // A delisted pool's watch, edited, has to move to a pool that is still read.
+        _newPool = State(initialValue: draft.pool.isDelisted ? PoolKind.offered[0] : draft.pool)
         _newAddr = State(initialValue: draft.address)
         _newAlias = State(initialValue: draft.alias)
     }
@@ -272,7 +273,7 @@ private struct WatchSheet: View {
                     // .menu rather than .segmented — with 4+ pools the long names
                     // overflow a segmented control on iPhone.
                     Picker(Loc("矿池"), selection: $newPool) {
-                        ForEach(PoolKind.allCases) { Text($0.label).tag($0) }
+                        ForEach(PoolKind.offered) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.menu)
                 }
@@ -558,6 +559,9 @@ struct WatchCard: View {
                         StatCard(title: Loc("累计已付"), value: f(d.paid, 4), sub: "PRL")
                     }
                     if !d.workers.isEmpty { workerGroup(d.workers, sel) }
+                } else if let e = d.error, watch.pool.isDelisted {
+                    // Not a failure: the pool was taken down at its request (PoolKind.isDelisted).
+                    Label(e, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                 } else if let e = d.error {
                     Label(e, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.red)
                 } else {

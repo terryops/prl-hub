@@ -102,6 +102,23 @@ struct SafeTradeErrorTests {
                     .contains("missing_max_price") == true)
     }
 
+    @Test func withdrawalAddressNotFoundExplainsWhatToCheck() {
+        let error = SafeTradeError.http(422, #"{"errors":["account.withdraw.address_not_found"]}"#)
+        #expect(error.errorDescription == Loc("SafeTrade 未找到该提现地址。请核对收款地址和网络，或在 SafeTrade 地址簿检查该地址。"))
+    }
+
+    @Test func withdrawalErrorsHideUnknownResponseBodies() {
+        let body = #"{"errors":["account.withdraw.unrecognised_error"]}"#
+        let safeTrade = SafeTradeError.http(422, body)
+        let gate = SafeTradeError.gateHTTP(502, nil, "HTTP 502: \(body)")
+        #expect(SafeTradeError.withdrawalMessage(for: safeTrade, exchange: .safetrade)
+                == Loc("SafeTrade 拒绝了这个请求（%@）", "HTTP 422"))
+        #expect(SafeTradeError.withdrawalMessage(for: gate, exchange: .gate)
+                == Loc("Gate 拒绝了这个请求（%@）", "HTTP 502"))
+        #expect(SafeTradeError.withdrawalMessage(for: SafeTradeError.decode(body), exchange: .safetrade)
+                == Loc("无法读取交易所返回的信息，请稍后再试。"))
+    }
+
     /// Orders go out as JSON with string values, as SafeTrade's web client sends them: the
     /// exchange drops `max_price` from a form body (`missing_max_price`, live 2026-11-01).
     @Test func orderBodyMatchesWebClient() throws {

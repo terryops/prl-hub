@@ -53,6 +53,8 @@ enum CloudSync {
         // it from its own difficulty feed, so syncing clobbered another device's manual
         // what-if (same reason the live market numbers above aren't synced).
         "prl.selected", "prl.selfDilution", "prl.syncW",
+        // Device groups (sites with their own power pricing); the account's when signed in.
+        "prl.groups",
     ]
     static func accountOwns(_ key: String, defaults: UserDefaults = .standard) -> Bool {
         defaults.string(forKey: "account.current") != nil && WebLinkStore.watchedKeys.contains(key)

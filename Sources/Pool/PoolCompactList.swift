@@ -74,7 +74,7 @@ private struct CompactMonitor: Identifiable {
     /// How its pill is coloured. A pool that lists no rigs is judged on its hashrate alone.
     var tone: PillTone {
         guard let d = data else { return .idle }
-        guard d.found else { return d.error != nil ? .down : .idle }
+        guard d.found else { return d.error != nil && !watch.pool.isDelisted ? .down : .idle }
         if total == 0 { return rate > 0 ? .ok : .idle }
         return up == total ? .ok : up == 0 ? .down : .partial
     }
@@ -85,6 +85,7 @@ private struct CompactMonitor: Identifiable {
     var badgeText: String {
         guard let d = data else { return "" }
         if d.found { return total > 0 ? "\(up)/\(total)" : (rate > 0 ? Loc("在线") : Loc("离线")) }
+        if watch.pool.isDelisted { return Loc("已下架") }
         return d.error != nil ? Loc("失败") : Loc("离线")
     }
 

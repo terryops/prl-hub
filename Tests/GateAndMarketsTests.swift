@@ -330,3 +330,21 @@ struct TradeMarketsAggregationTests {
         #expect(MarketVolumeSlice.hitTest(at: CGPoint(x: 320, y: 98), in: frame, innerRadius: inner, slices: slices) == nil)
     }
 }
+
+struct ExchangeSwitchTests {
+    /// The other exchange's price, as a percent of the picked one's — the switch shows it.
+    @Test func gapIsAPercentOfThePickedPrice() {
+        let up = SafeTradeStore.gapPercent(2.15, from: 2.0101)
+        #expect(up.map { abs($0 - 6.9599) < 0.001 } == true)
+        let down = SafeTradeStore.gapPercent(2.0101, from: 2.15)
+        #expect(down.map { abs($0 + 6.5070) < 0.001 } == true)
+        #expect(SafeTradeStore.gapPercent(2.0, from: 2.0) == 0)
+    }
+
+    @Test func noGapWithoutBothPrices() {
+        #expect(SafeTradeStore.gapPercent(nil, from: 2) == nil)
+        #expect(SafeTradeStore.gapPercent(2, from: nil) == nil)
+        #expect(SafeTradeStore.gapPercent(2, from: 0) == nil)
+        #expect(SafeTradeStore.gapPercent(0, from: 2) == nil)
+    }
+}

@@ -38,6 +38,8 @@ struct SecurityInfoView: View {
                 }
                 PearlInfoRow(Loc("币价、矿池汇总和矿池费率。这些请求不带地址，也不带任何身份信息。"),
                              title: Loc("公开数据"), systemImage: "chart.line.uptrend.xyaxis")
+                PearlInfoRow(Loc("刷新矿池监控时，App 把矿池和收益地址（F2Pool 为只读页链接和账户名）发给我们的服务器，由服务器向矿池查询。服务器只缓存查询结果 5 分钟，不保存地址。"),
+                             title: Loc("矿池监控"), systemImage: "server.rack")
                 PearlInfoRow(Loc("开启后才发送：推送令牌、提醒条件、界面语言，以及推送时段和时区。删掉全部提醒、结束盯盘后，服务器上的这些数据随之删除。"),
                              title: Loc("价格提醒与锁屏盯盘"), systemImage: "bell.badge")
                 PearlInfoRow(Loc("开启后才发送：矿池、收益地址（F2Pool 为只读页链接和账户名）、监控名称和提醒延迟。服务器会保存矿池最近报告的矿机名和在线状态，用来判断掉线；关掉提醒或删除监控后即从服务器移除。"),
@@ -54,9 +56,7 @@ struct SecurityInfoView: View {
                              ? Loc("blockbook.pearlresearch.ai。我们的索引不可用或数据落后时，App 改向它查询余额和记录（同样发送扩展公钥）；转账时签好的交易也同时广播给它。")
                              : Loc("blockbook.pearlresearch.ai。查余额和记录时发送钱包的扩展公钥（xpub，可据此推出这个钱包的全部地址）；转账时广播本机签好的交易。"),
                              title: Loc("Pearl 区块浏览器"), systemImage: "cube")
-                PearlInfoRow(Loc("添加矿池监控后，App 把收益地址（F2Pool 为只读页链接）发给对应矿池。"),
-                             title: Loc("矿池公开接口"), systemImage: "server.rack")
-                PearlInfoRow(Loc("SafeTrade、Gate、CoinGecko、WhatToMine、MiningPoolStats、open.er-api.com 等公开数据源，请求不带地址。"),
+                PearlInfoRow(Loc("SafeTrade、Gate、CoinGecko、open.er-api.com 等公开数据源，请求不带地址。"),
                              title: Loc("行情与汇率"), systemImage: "dollarsign.circle")
                 PearlInfoRow(Loc("向 Apple 的 itunes.apple.com 查询 App Store 上的最新版本号，用来提示更新。请求不带地址，也不带任何身份信息。"),
                              title: Loc("App Store 版本查询"), systemImage: "arrow.down.circle")

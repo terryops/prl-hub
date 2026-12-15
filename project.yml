@@ -21,8 +21,8 @@ settings:
     DEVELOPMENT_TEAM: ""   # your Apple team id
     CODE_SIGN_STYLE: Automatic
     GENERATE_INFOPLIST_FILE: YES
-    MARKETING_VERSION: "2.1.13"
-    CURRENT_PROJECT_VERSION: "233"
+    MARKETING_VERSION: "2.1.18"
+    CURRENT_PROJECT_VERSION: "249"
     # Full data-race checking (still the Swift 5 language mode): every concurrency
     # diagnostic surfaces as a warning now, so the move to Swift 6 is a flag flip.
     SWIFT_STRICT_CONCURRENCY: complete
@@ -128,6 +128,7 @@ targets:
         embed: true
     settings:
       base:
+        ARCHS: arm64
         # Same bundle id as iOS → App Store Universal Purchase (one product across
         # iPhone/iPad/Mac) AND a shared iCloud KVS container so 语言/货币/矿池配置
         # actually sync iPhone↔Mac (the Mac target previously had no entitlement).
@@ -197,6 +198,7 @@ targets:
         includes: ["*.lproj/Localizable.strings"]
     settings:
       base:
+        ARCHS: arm64
         PRODUCT_BUNDLE_IDENTIFIER: com.prl.wizard.widgets
         PRODUCT_NAME: PRLHubWidgetsMac
         GENERATE_INFOPLIST_FILE: NO

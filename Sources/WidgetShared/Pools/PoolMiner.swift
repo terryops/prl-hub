@@ -2,13 +2,12 @@ import Foundation
 
 // MARK: - One miner on one pool — the pool-agnostic shape both the app and the widget read
 //
-// Each pool publishes a different set of endpoints, units and windows. A `PoolMinerSource`
-// per pool (see the other files in this folder) turns its payloads into a `PoolMinerStats`,
-// so the app's monitor card and the widget's self-refresh compute the SAME numbers from the
-// SAME parsing code — they used to parse every pool twice, and drifted.
+// Each pool publishes a different set of endpoints, units and windows. Our server reads them and
+// turns each into this one shape (PearlHubPools), so the app's monitor card, the widget, the
+// website and the Android app all show the same numbers from the same parsing.
 
 /// A user-added per-miner watch = (pool, address). Pools with a public per-miner-by-address
-/// API: PearlHash, AlphaPool, Lucky Pool, HeroMiners, Pearl Fortune, Kryptex, Jetski, Peryn. F2Pool is the
+/// API: AlphaPool, Lucky Pool, HeroMiners, Pearl Fortune, Kryptex, Jetski, Peryn, Pearlhash.io. F2Pool is the
 /// exception — it has no by-address API, so its watches are keyed by the account's read-only
 /// page URL instead. See F2PoolRef.
 enum PoolKind: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -22,27 +21,39 @@ enum PoolKind: String, Codable, CaseIterable, Identifiable, Sendable {
     case jetski = "Jetski"
     /// Peryn (peryn.ai).
     case peryn = "Peryn"
+    /// pearlhash.io (listed 2026-12-10). It calls itself "Pearlhash", but that name is the delisted PearlHash
+    /// (pearlhash.xyz) to `isDelistedRow` in every build already out, so the domain is in its name.
+    case pearlhashIO = "Pearlhash.io"
     case f2pool = "F2Pool"
     var id: String { rawValue }
     var label: String { rawValue }
+
+    /// Taken down at the pool's own request (PearlHash, 2026-11-17). The case stays so a stored or
+    /// synced watch still decodes; it is never offered for a new watch, never read, and its card says so.
+    var isDelisted: Bool { self == .pearlHash }
+    /// The pools a new watch can pick.
+    static var offered: [PoolKind] { allCases.filter { !$0.isDelisted } }
+    /// Domains of the delisted pools: an overview row under one of them is left out too.
+    static let delistedHosts = ["pearlhash.xyz"]
+    /// An overview row of a delisted pool, under its own name or, from a directory, its domain.
+    static func isDelistedRow(name: String, urls: [String?]) -> Bool {
+        if allCases.contains(where: { $0.isDelisted && $0.rawValue.caseInsensitiveCompare(name) == .orderedSame }) { return true }
+        return urls.contains { url in
+            guard let url, let host = URL(string: url)?.host?.lowercased() else { return false }
+            return delistedHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+        }
+    }
 
     /// False for pools whose watches are keyed by something other than a PRL address,
     /// so the PRL-address rules (lowercasing, bech32 validation) must not be applied.
     var isAddressBased: Bool { self != .f2pool }
 
-    /// The adapter that reads this pool's per-miner API.
-    var source: any PoolMinerSource.Type {
-        switch self {
-        case .alphaPool:    return AlphaPoolSource.self
-        case .luckyPool:    return LuckyPoolSource.self
-        case .heroMiners:   return HeroMinersSource.self
-        case .pearlFortune: return PearlFortuneSource.self
-        case .pearlHash:    return PearlHashSource.self
-        case .kryptex:      return KryptexSource.self
-        case .jetski:       return JetskiSource.self
-        case .peryn:        return PerynSource.self
-        case .f2pool:       return F2PoolSource.self
-        }
+    /// This miner's stats on this pool, read through our server (PearlHubPools). nil = the pool has
+    /// never seen this identifier (未在此矿池); throws = couldn't tell — the app retries a transient
+    /// failure, and the widget keeps its last snapshot either way. A delisted pool is never asked.
+    func miner(_ id: String, timeout: TimeInterval = 20) async throws -> PoolMinerStats? {
+        if isDelisted { throw DelistedPool() }
+        return try await PearlHubPools.miner(self, id, timeout: timeout)
     }
 }
 
@@ -52,7 +63,8 @@ enum PoolKind: String, Codable, CaseIterable, Identifiable, Sendable {
 /// No pool publishes all of them: the four by-address pools report a live rate but no
 /// 15-minute one, F2Pool is the mirror image — its freshest figure IS a 15-minute average
 /// and it has no instantaneous rate at all — Kryptex publishes its own trio (30m / 3h /
-/// 24h), Jetski stops at 6h, and Peryn publishes only 1h and 24h. So a window is only ever
+/// 24h), Jetski stops at 6h, Peryn publishes only 1h and 24h, and Pearlhash.io 5m / 30m / 3h /
+/// 24h. So a window is only ever
 /// OFFERED for a pool that actually publishes it (`PoolMinerStats.windows`); nothing is faked
 /// into a slot it doesn't fit.
 enum SpeedWindow: String, CaseIterable, Sendable {
@@ -98,23 +110,15 @@ struct WatchWorker: Identifiable, Sendable {
     var hashrate: Double { rate(.day).nonZeroOr(instant) }
 }
 
-/// What the pool's "unpaid" figure actually is — the card labels it accordingly.
-enum PendingKind: Sendable {
+/// What the pool's "unpaid" figure actually is — the card labels it accordingly. Raw values are
+/// the server's `pendingKind`.
+enum PendingKind: String, Sendable {
     /// Earned, not yet paid out (matured + still-maturing where the pool splits them).
     case pending
     /// Lucky Pool: withdrawable + still-confirming, which it reports as two figures.
     case withdrawableAndUnconfirmed
     /// F2Pool before its 00:00 UTC settlement: the day's PPS estimate, not a balance.
     case todayEstimate
-}
-
-/// How much of a pool to read. The widget runs on a tight time/memory budget and shows only
-/// the live total and the rig count, so it skips the balance / ledger / payout endpoints (and
-/// F2Pool's 280 KB HTML page) that only the app's card renders.
-enum PoolScope: Sendable {
-    case full, live
-
-    var timeout: TimeInterval { self == .full ? 20 : 15 }
 }
 
 /// One miner's stats on one pool, pool-agnostic.
@@ -158,23 +162,6 @@ struct PoolMinerStats: Sendable {
     var liveRateText: String { liveRate > 0 ? formatHashrate(liveRate) : "—" }
 
     var onlineCount: Int { workers.filter(\.online).count }
-}
-
-/// One pool's per-miner API.
-protocol PoolMinerSource: Sendable {
-    /// This miner's stats. nil = the pool has definitively never seen this identifier
-    /// (未在此矿池挖矿); throws = couldn't tell (transport, HTTP, undecodable body) — the app
-    /// retries a transient failure, and the widget keeps its last snapshot either way.
-    static func miner(_ id: String, scope: PoolScope) async throws -> PoolMinerStats?
-}
-
-extension PoolMinerSource {
-    /// The identifier as a single URL path component. nil for an empty one.
-    static func pathComponent(_ id: String) -> String? {
-        let s = id.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        return s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
-    }
 }
 
 /// Stable rig order: online first, then by name — so rows don't reshuffle between refreshes.

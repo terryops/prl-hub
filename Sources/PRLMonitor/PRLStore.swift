@@ -10,20 +10,6 @@ import AppKit
 // 联网（async/await，跨平台；替换原版阻塞式 URLSession+DispatchSemaphore）
 // ============================================================
 
-func httpGET(_ s: String, timeout: TimeInterval = 8) async -> Data? {
-    guard let url = URL(string: s) else { return nil }
-    var req = URLRequest(url: url)
-    req.timeoutInterval = timeout
-    req.setValue("prl-monitor/1.0", forHTTPHeaderField: "User-Agent")
-    do {
-        let (data, resp) = try await URLSession.shared.data(for: req)
-        if let h = resp as? HTTPURLResponse, h.statusCode == 200 { return data }
-        return nil
-    } catch {
-        return nil
-    }
-}
-
 func num(_ v: Any?) -> Double? {
     if let d = v as? Double { return d }
     if let i = v as? Int { return Double(i) }
@@ -32,15 +18,8 @@ func num(_ v: Any?) -> Double? {
     return nil
 }
 
-func fetchBTC() async -> Double? {
-    guard let d = await httpGET("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"),
-          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-          let b = o["bitcoin"] as? [String: Any] else { return nil }
-    return num(b["usd"])
-}
-
-/// Live PRL price (USD) straight from SafeTrade's PEARL/USDT ticker — the real
-/// market price, preferred over the WhatToMine exchange_rate×BTC derivation.
+/// Live PRL price (USD) straight from SafeTrade's PEARL/USDT ticker — the real market price,
+/// when our server's quote is not fresh.
 func fetchPRLUsdSafeTrade() async -> Double? {
     guard let url = URL(string: "https://safetrade.com/api/v2/peatio/public/markets/pearlusdt/tickers") else { return nil }
     var req = URLRequest(url: url); req.timeoutInterval = 10
@@ -54,53 +33,17 @@ func fetchPRLUsdSafeTrade() async -> Double? {
     return nil
 }
 
-/// WhatToMine 的 PRL 页。链上数据与币价的回落路径各自取用（两条路都失败才会取两次）。
-private func fetchWhatToMineCoin() async -> [String: Any]? {
-    guard let d = await httpGET("https://whattomine.com/coins/469.json"),
-          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-    return o
-}
-
 private func ehOf(_ hs: Double) -> Double { hs / 1e18 }
 private func saneEH(_ eh: Double) -> Bool { eh > 1e-6 && eh < 1e6 }
 
-/// 链上数字（难度快照 / 全网算力 / 单位日产）——首选 lordofpearls.xyz 的自建 Pearl 全节点。
-///
-/// 关键是**不要直接用它的 `networkhashps` 字段**：那个数按最近 60 块算，而出块时间字段是另一个
-/// 窗口，两者相乘/相除就会凭空多出 18%（2026-07-24 实测 29.5 vs 24.7 EH/s）。这里一律走链上
-/// 恒等式，且出块时间统一取 24h 实测窗口：
-///     全网算力 = 难度 × 2^48 ÷ 24h 出块时间
-///     单位日产 = 单块奖励 × 86400 ÷ (难度 × 2^48)      —— 出块时间在此自动抵消，与窗口无关
-/// 这么推出来的两个数与 WhatToMine 分别差 1% 和 0%（24.68 vs 24.96 EH/s、0.02391 一致），
-/// 但难度与奖励取自链上原值、快一倍，也不依赖第三方站点继续维护这个币种。
-/// difficulty24/3/7 由整链难度序列按时间加权算出（见 averageDifficulty），与 WhatToMine 的
-/// 三个窗口实测相差均 <0.2%——它们是窗口**均值**，经 applyDifficultyTrend 换成「那时的难度」。
-/// 返回已更新的字段名；空数组 = 这个源没用上，调用方回落。
-private func applyLordOfPearls(_ c: inout Config, live: Bool) async -> [String] {
-    // The Worker's 7-day block samples (the Web Market page's), fetched alongside the snapshot:
-    // 近7天 / 7天前 read the difficulty that long ago from them (applyDifficultyTrend).
+/// 链上数字（难度及其走势 / 全网算力 / 单位日产）——我们服务器的快照（网页和安卓用的同一份），
+/// 加上它的 7 天出块样本（近7天 / 7天前 读那时的难度，见 applyDifficultyTrend）。
+/// 返回已更新的字段名；空数组 = 没取到。
+private func applyServerNetwork(_ c: inout Config, live: Bool) async -> [String] {
     async let history = try? SharedPublicData.shared.networkHistory(force: live)
-    if let snapshot = try? await SharedPublicData.shared.overview(force: live),
-       let network = snapshot.network, network.isUsable(at: Date()) {
-        return applySharedNetwork(&c, network, history: await history?.points ?? [])
-    }
-    guard !Task.isCancelled else { return [] }
-    guard let s = try? await LordOfPearlsClient(live: live).publicStats(),
-          let diff = s.difficulty, diff > 0,
-          // 24h 实测优先；它缺席才退回 60 块窗口（口径略短，但仍是链上实测）。矿池总览的「占比」用的是同一个数。
-          let nh = s.networkHashrate24h, saneEH(ehOf(nh)) else { return [] }
-
-    var got = [Loc("全网算力")]
-    applyDifficultyTrend(&c, now: diff, at: Date().timeIntervalSince1970,
-                         means: (s.averageDifficulty(days: 1), s.averageDifficulty(days: 3), s.averageDifficulty(days: 7)),
-                         history: await history?.points ?? [])
-    c.nethashEH = ehOf(nh)
-    c.diffConst = nh / diff        // = 2^48 ÷ 出块时间，供 WhatToMine 回落时做量级校验
-    if let reward = s.rewardPerBlock, reward > 0 {
-        let pu = reward * 86400.0 / (diff * prlWorkPerDifficulty) * 1e12   // PRL / (TH/s) / 天
-        if pu > 1e-6 && pu < 100 { c.perUnit = pu; got.append(Loc("出币")) }
-    }
-    return got
+    guard let snapshot = try? await SharedPublicData.shared.overview(force: live),
+          let network = snapshot.network, network.isValid else { return [] }
+    return applySharedNetwork(&c, network, history: await history?.points ?? [])
 }
 
 /// The calculator consumes the same chain snapshot and units as the pool table/Web.
@@ -121,9 +64,8 @@ func applySharedNetwork(_ c: inout Config, _ network: SharedOverview.Network,
     return got
 }
 
-/// The difficulty `window` seconds before `ts`. Every source's 24h / 3d / 7d figure — the Worker's
-/// difficulty24h/3d/7d (alerts/src/overview.js averageDifficulty), LordOfPearls' averageDifficulty,
-/// WhatToMine's difficulty24/3/7 — is a time-weighted MEAN over the window, not the difficulty that
+/// The difficulty `window` seconds before `ts`. The server's difficulty24h / 3d / 7d (alerts/src/
+/// overview.js averageDifficulty) is a time-weighted MEAN over the window, not the difficulty that
 /// long ago: while difficulty climbs the mean sits near the window's midpoint, so reading it as the
 /// start roughly halved every change (2026-10-25: 近7天 +10.4% shown, 37.5M → 45.9M = +22.4%).
 /// Prefer the history sample nearest that time (within a twentieth of the window); without one, the
@@ -164,53 +106,13 @@ func applyDifficultyTrend(_ c: inout Config, now diff: Double, at ts: Double,
     }
 }
 
-/// 链上数字的回落源：WhatToMine。字段口径与上面一致，逻辑保持原样。
-private func applyWhatToMine(_ c: inout Config, _ o: [String: Any]) -> [String] {
-    var got: [String] = []
-    let btSec = num(o["block_time"])
-    let diff  = num(o["difficulty24"]) ?? num(o["difficulty"])
-    let nhRaw = num(o["nethash"])
-
-    // difficulty24/3/7 are WhatToMine's window means, like the Worker's (see difficultyAgo).
-    if let v = num(o["difficulty"]), v > 0 {
-        applyDifficultyTrend(&c, now: v, at: Date().timeIntervalSince1970,
-                             means: (num(o["difficulty24"]), num(o["difficulty3"]), num(o["difficulty7"])))
-    }
-
-    var nethashHs: Double? = nil
-    if let nh = nhRaw, nh > 0, saneEH(ehOf(nh)) {
-        if let df = diff, df > 0, c.diffConst > 0 {
-            let expected = c.diffConst * df
-            let ratio = max(nh, expected) / min(nh, expected)
-            if ratio > 3 { nethashHs = expected; got.append(Loc("难度校正算力⚠")) }
-            else { nethashHs = nh; c.diffConst = nh / df; got.append(Loc("全网算力")) }
-        } else {
-            nethashHs = nh
-            if let df = diff, df > 0 { c.diffConst = nh / df }
-            got.append(Loc("全网算力"))
-        }
-    } else if let df = diff, df > 0, c.diffConst > 0 {
-        nethashHs = c.diffConst * df
-        got.append(Loc("难度推导算力"))
-    }
-    if let hs = nethashHs, saneEH(ehOf(hs)) { c.nethashEH = ehOf(hs) }
-
-    if let br = num(o["block_reward24"]) ?? num(o["block_reward"]), let bt = btSec, bt > 0, c.nethashEH > 0 {
-        let pu = (br * 86400.0 / bt) / (c.nethashEH * 1e6)
-        if pu > 1e-6 && pu < 100 { c.perUnit = pu; got.append(Loc("出币")) }
-    }
-    return got
-}
-
 /// 联网刷新行情；返回更新后的 Config + 成功标志 + 状态文案。
 /// `live` = 手动刷新：绕过 HTTP 缓存；自动刷新则按站点自己的 Cache-Control（max-age 60）走缓存。
 func fetchLive(_ input: Config, live: Bool = true) async -> (Config, Bool, String) {
     var c = input
-    var got = await applyLordOfPearls(&c, live: live)
-    // 链上源不可达 → WhatToMine。
-    if got.isEmpty, let o = await fetchWhatToMineCoin() { got = applyWhatToMine(&c, o) }
-    // 「难度月增长 %」由各源的 applyDifficultyTrend 填入（近7天的变化线性折算到 30 天）。
-    // Price: the app-wide PRL price (SafeTrade, WhatToMine×BTC fallback), so the
+    var got = await applyServerNetwork(&c, live: live)
+    // 「难度月增长 %」由 applyDifficultyTrend 填入（近7天的变化线性折算到 30 天）。
+    // Price: the app-wide PRL price (our server's quote, then SafeTrade), so the
     // monitor shows the same number as the wallet, Trade tab and widgets.
     // Count it as fetched only if it is actually fresh — offline, the manager still
     // holds its disk-cached price, which must not read as a successful refresh.
@@ -235,6 +137,9 @@ final class PRLStore: ObservableObject {
     private var accountSub: AnyCancellable?
     @Published var cfg = Config() { didSet { savePrefs() } }
     @Published var devices: [Device] = [] { didSet { saveDevices() } }
+    /// Sites (data centre / home / rack) with their own power pricing: prl.groups, synced with
+    /// the account as fleetSettings.groups (iCloud when signed out), like the devices.
+    @Published var groups: [DeviceGroup] = [] { didSet { rebuildGroupIndex(); saveGroups() } }
     @Published var rentByGPU: [String: Double] = [:] { didSet { saveRents() } }
     @Published var powerBudgetW: Double = 3000 { didSet { savePrefs() } }
     @Published var powerBudgetEnabled = false { didSet { savePrefs() } }
@@ -280,8 +185,13 @@ final class PRLStore: ObservableObject {
         self.onChange = onChange
         configurationOwner = defaults.string(forKey: "account.current")
         devices = PRLStore.loadDevices(defaults)
+        groups = PRLStore.loadGroups(defaults)
         rentByGPU = PRLStore.loadRents(defaults)
         loadPrefsFromDefaults()
+        #if DEBUG
+        // Screenshot / verification seam: a believable fleet in three sites. Not saved.
+        if ProcessInfo.processInfo.environment["SHOT_FLEET_DEMO"] == "1" { seedDemoFleet() }
+        #endif
         initializing = false
         // Don't lose a still-pending coalesced save if the app is backgrounded right
         // after a slider drag.
@@ -352,6 +262,7 @@ final class PRLStore: ObservableObject {
             configurationOwner = owner
             prefsSave?.cancel(); prefsSave = nil
             devicesSave?.cancel(); devicesSave = nil
+            groupsSave?.cancel(); groupsSave = nil
             rentsSave?.cancel(); rentsSave = nil
             liveGeneration += 1; incomeGeneration += 1
             poolGeneration += 1; syncing = false
@@ -359,6 +270,7 @@ final class PRLStore: ObservableObject {
             actualIncome = []
         }
         rentByGPU = PRLStore.loadRents(defaults)
+        groups = PRLStore.loadGroups(defaults)
         loadPrefsFromDefaults()
         applyingRemote = false
     }
@@ -401,6 +313,28 @@ final class PRLStore: ObservableObject {
         devices = PRLStore.loadDevices(defaults)
         applyingRemote = false
     }
+    nonisolated static let groupsKey = "prl.groups"
+    static func loadGroups(_ defaults: UserDefaults = .standard) -> [DeviceGroup] {
+        guard let data = defaults.data(forKey: groupsKey),
+              let gs = try? JSONDecoder().decode([DeviceGroup].self, from: data) else { return [] }
+        return gs
+    }
+    /// Coalesced like saveDevices(): the name and price fields are bound straight to this.
+    func saveGroups() {
+        guard !initializing && !applyingRemote else { return }
+        groupsSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.writeGroups() }
+        groupsSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+    private var groupsSave: DispatchWorkItem?
+
+    private func writeGroups() {
+        groupsSave = nil
+        if let d = try? JSONEncoder().encode(groups) { defaults.set(d, forKey: Self.groupsKey) }
+        onChange(Self.groupsKey)
+    }
+
     func saveRents() {
         guard !initializing && !applyingRemote else { return }
         rentsSave?.cancel()
@@ -445,6 +379,7 @@ final class PRLStore: ObservableObject {
     func flushPending() {
         if let work = prefsSave { work.cancel(); writePrefs() }
         if let work = devicesSave { work.cancel(); writeDevices() }
+        if let work = groupsSave { work.cancel(); writeGroups() }
         if let work = rentsSave { work.cancel(); writeRents() }
     }
 
@@ -546,7 +481,15 @@ final class PRLStore: ObservableObject {
         if dv.synced, let g = gpu(dv.gpu), g.pearl > 0 { return (dv.customPearl ?? 0) / g.pearl }
         return Double(dv.count)
     }
+    /// Power draw of one unit of the device (W): the user's own figure when set, else the
+    /// chip's estimate below. A synced rig the pool credits nothing for a day is off: 0 W.
     func devWatts(_ dv: Device) -> Double {
+        if dv.synced, (dv.customPearl ?? 0) <= 0 { return 0 }
+        if let w = dv.watts { return w }
+        return defaultWatts(dv)
+    }
+    /// The chip-based estimate a power override replaces.
+    func defaultWatts(_ dv: Device) -> Double {
         if dv.synced {
             // Power = the chip's rated draw × card-equivalent count, floored at one card.
             // A single mining GPU pulls ~its full TDP regardless of how little hashrate
@@ -575,33 +518,197 @@ final class PRLStore: ObservableObject {
         return dv.synced ? devCards(dv) * rent(for: dv.gpu) : rent(for: dv.gpu)
     }
 
-    struct DevEcon { var prl = 0.0, rev = 0.0, power = 0.0, rent = 0.0, net = 0.0 }
+    /// Per unit of a device (× count for the whole entry), USD/day.
+    struct DevEcon { var prl = 0.0, rev = 0.0, power = 0.0, rent = 0.0, hosting = 0.0, net = 0.0 }
     func deviceEcon(_ dv: Device, perUnit pu: Double) -> DevEcon {
         let duty = max(0, min(24, dv.hoursPerDay)) / 24.0
         let prl   = devPearl(dv) * pu * duty
         let rev   = prl * cfg.price * (1 - cfg.poolFee)
-        let power = devWatts(dv) / 1000.0 * 24.0 * cfg.elec * duty
         if dv.rented {
-            // 租用云设备：日租为全包价，不另计电费/功率。
+            // 租用云设备：日租为全包价，不另计电费/功率，也不受分组电价 / 托管费影响。
             let r = devRent(dv) / rentFxRate * duty
             return DevEcon(prl: prl, rev: rev, power: 0, rent: r, net: rev - r)
         }
-        return DevEcon(prl: prl, rev: rev, power: power, rent: 0, net: rev - power)
+        let power = devWatts(dv) / 1000.0 * 24.0 * elecRate(dv) * duty
+        // A per-card hosting fee is owed whether or not the card runs all day.
+        var hosting = 0.0
+        if let g = group(of: dv), g.fee == .perCard { hosting = groupFeeUSD(g) / 30 * hostedCards(dv) }
+        return DevEcon(prl: prl, rev: rev, power: power, rent: 0, hosting: hosting, net: rev - power - hosting)
     }
+
+    /// The whole fleet, every group's flat monthly fee included.
     func fleet() -> Fleet {
+        tally(devices, perUnit: effPerUnit(myHashPearl: totalPearl), flatFees: groups)
+    }
+    /// One group's devices (nil = the ungrouped ones), at the whole fleet's per-unit yield.
+    func fleet(group id: UUID?) -> Fleet {
+        let flat = groups.filter { $0.id == id }
+        return tally(devices(in: id), perUnit: effPerUnit(myHashPearl: totalPearl), flatFees: flat)
+    }
+    private var totalPearl: Double { devices.reduce(0) { $0 + devPearl($1) * Double($1.count) } }
+
+    private func tally(_ devs: [Device], perUnit pu: Double, flatFees: [DeviceGroup]) -> Fleet {
         var fl = Fleet()
-        for dv in devices { fl.pearl += devPearl(dv) * Double(dv.count) }
-        let pu = effPerUnit(myHashPearl: fl.pearl)
-        for dv in devices {
+        for dv in devs {
             let n = Double(dv.count); let e = deviceEcon(dv, perUnit: pu)
-            fl.cards += dv.count
+            fl.devices += 1; fl.cards += dv.count
+            fl.pearl += devPearl(dv) * n
             fl.prlDay += e.prl * n; fl.revDay += e.rev * n
-            fl.powerDay += e.power * n; fl.rentDay += e.rent * n; fl.netDay += e.net * n
+            fl.powerDay += e.power * n; fl.rentDay += e.rent * n; fl.hostingDay += e.hosting * n
+            fl.netDay += e.net * n
             if dv.rented { fl.rentedCards += dv.count }
             else { fl.ownCards += dv.count; fl.cost += devPrice(dv) * n; fl.watts += devWatts(dv) * n }
         }
+        // A group's flat monthly fee, once, while it has a device here (an empty group set up
+        // ahead of time isn't charged yet).
+        let present = Set(devices.map(\.id))
+        for g in flatFees where g.fee == .monthly && g.members.contains(where: present.contains) {
+            let day = groupFeeUSD(g) / 30
+            fl.hostingDay += day; fl.netDay -= day
+        }
         return fl
     }
+
+    // MARK: groups (sites)
+
+    /// Device id → index into `groups`. A device listed by two groups (an edit from two
+    /// places at once) counts in the first.
+    private var groupOfDevice: [UUID: Int] = [:]
+    private func rebuildGroupIndex() {
+        var m: [UUID: Int] = [:]
+        for (i, g) in groups.enumerated() { for id in g.members where m[id] == nil { m[id] = i } }
+        groupOfDevice = m
+    }
+    func group(of dv: Device) -> DeviceGroup? { groupOfDevice[dv.id].map { groups[$0] } }
+    /// Devices in a group (nil = ungrouped), in list order.
+    func devices(in id: UUID?) -> [Device] {
+        devices.filter { dv in groupOfDevice[dv.id].map { groups[$0].id } == id }
+    }
+
+    /// USD per kWh an owned device pays: its group's own price, nothing, or the 参数 page's 电价.
+    func elecRate(_ dv: Device) -> Double {
+        guard let g = group(of: dv) else { return cfg.elec }
+        switch g.power {
+        case .standard: return cfg.elec
+        case .free:     return 0
+        case .perKWh:   return g.kwhPrice / groupRate(g)
+        }
+    }
+    /// The group's fee per month (or per card per month) in USD.
+    func groupFeeUSD(_ g: DeviceGroup) -> Double { g.feeAmount / groupRate(g) }
+    /// Cards a per-card fee is charged for: the count, or for a synced rig its card-equivalent
+    /// on the chosen chip (at least one; one when no chip is set).
+    func hostedCards(_ dv: Device) -> Double {
+        dv.synced ? (gpu(dv.gpu) == nil ? 1 : max(1, devCards(dv))) : 1
+    }
+    /// 1 USD → the currency a group's amounts are in. The local currency uses this screen's
+    /// own rate (cfg.fx, which may be pinned), so a figure typed here reads back unchanged.
+    private func groupRate(_ g: DeviceGroup) -> Double {
+        let code = g.currency ?? localCode
+        if code == localCode { return max(0.0001, cfg.fx) }
+        if code == "USD" { return 1 }
+        return max(0.0001, CurrencyManager.shared.rate(code) ?? g.fx ?? cfg.fx)
+    }
+    /// A group's price per kWh / fee in this screen's local currency (display and editing).
+    func groupKWhLocal(_ g: DeviceGroup) -> Double { g.kwhPrice / groupRate(g) * cfg.fx }
+    func groupFeeLocal(_ g: DeviceGroup) -> Double { groupFeeUSD(g) * cfg.fx }
+    /// Set one amount in the local currency. The other is re-expressed in it too, so the
+    /// pair keeps one currency tag without changing what the other is worth.
+    func setGroupAmounts(_ id: UUID, kwh: Double? = nil, fee: Double? = nil) {
+        guard let i = groups.firstIndex(where: { $0.id == id }) else { return }
+        var g = groups[i]
+        let k = kwh ?? groupKWhLocal(g), f = fee ?? groupFeeLocal(g)
+        g.kwhPrice = max(0, k.isFinite ? k : 0); g.feeAmount = max(0, f.isFinite ? f : 0)
+        g.currency = localCode; g.fx = localCode == "USD" ? 1 : cfg.fx
+        groups[i] = g
+    }
+    /// Owned watts of a group's devices against its budget.
+    func groupWatts(_ id: UUID?) -> Double {
+        devices(in: id).filter { !$0.rented }.reduce(0) { $0 + devWatts($1) * Double($1.count) }
+    }
+
+    @discardableResult
+    func addGroup(name: String) -> DeviceGroup {
+        let g = DeviceGroup(name: name, currency: localCode, fx: localCode == "USD" ? 1 : cfg.fx)
+        groups.append(g)
+        return g
+    }
+    /// Its devices stay, ungrouped.
+    func deleteGroup(_ id: UUID) { groups.removeAll { $0.id == id } }
+    /// Move devices into a group (nil = out of every group).
+    func move(_ ids: Set<UUID>, to group: UUID?) {
+        var gs = groups
+        for i in gs.indices {
+            gs[i].members.removeAll { ids.contains($0) }
+            if gs[i].id == group {
+                gs[i].members += devices.map(\.id).filter(ids.contains)
+            }
+        }
+        groups = gs
+    }
+    /// A group's exact membership (the group editor's checklist).
+    func setMembers(_ ids: Set<UUID>, of group: UUID) {
+        var gs = groups
+        for i in gs.indices {
+            if gs[i].id == group {
+                // Keep list order; ids of devices no longer here are dropped.
+                gs[i].members = devices.map(\.id).filter(ids.contains)
+            } else {
+                gs[i].members.removeAll { ids.contains($0) }
+            }
+        }
+        groups = gs
+    }
+    func removeDevice(_ id: UUID) {
+        devices.removeAll { $0.id == id }
+        if groups.contains(where: { $0.members.contains(id) }) {
+            var gs = groups
+            for i in gs.indices { gs[i].members.removeAll { $0 == id } }
+            groups = gs
+        }
+    }
+
+    /// After a pool sync: a worker seen for the first time joins the group its siblings on
+    /// the same pool address are in (a new rig in the same data centre), and ids of devices
+    /// that are gone are dropped from every group.
+    func reconcileGroups(previous: [Device]) {
+        guard !groups.isEmpty else { return }
+        let known = Set(previous.map(\.id))
+        let addressOf = { (d: Device) -> String? in
+            guard let key = d.sourceKey, let cut = key.lastIndex(of: "|") else { return nil }
+            return String(key[..<cut])
+        }
+        var siteOf: [String: UUID] = [:]   // pool|address → group of a device already there
+        for dv in previous {
+            if let a = addressOf(dv), siteOf[a] == nil, let g = group(of: dv) { siteOf[a] = g.id }
+        }
+        let present = Set(devices.map(\.id))
+        var gs = groups
+        for i in gs.indices { gs[i].members.removeAll { !present.contains($0) } }
+        for dv in devices where dv.synced && !known.contains(dv.id) {
+            if let a = addressOf(dv), let gid = siteOf[a], let i = gs.firstIndex(where: { $0.id == gid }) {
+                gs[i].members.append(dv.id)
+            }
+        }
+        if gs != groups { groups = gs }
+    }
+
+    #if DEBUG
+    private func seedDemoFleet() {
+        let a = Device(name: "Rack A-01", gpu: "RTX 5090", count: 8)
+        let b = Device(name: "Rack A-02", gpu: "RTX 4090", count: 6)
+        let c = Device(name: "Home rig", gpu: "RTX 5080", count: 2, hoursPerDay: 20)
+        let d = Device(name: "Office", gpu: "RTX 4090", count: 1)
+        let e = Device(name: "Cloud 4090", gpu: "RTX 4090", count: 4, rented: true)
+        devices = [a, b, c, d, e]
+        let code = localCode, fx = code == "USD" ? 1 : cfg.fx
+        groups = [
+            DeviceGroup(name: "Data centre", power: .perKWh, kwhPrice: 0.06 * fx, fee: .perCard, feeAmount: 4 * fx,
+                        currency: code, fx: fx, budgetW: 9000, members: [a.id, b.id]),
+            DeviceGroup(name: "Office", power: .free, currency: code, fx: fx, members: [d.id]),
+        ]
+    }
+    #endif
 
     // MARK: sync devices from the pool watch cards
 
@@ -638,7 +745,7 @@ final class PRLStore: ObservableObject {
             }
             var synced: [Device] = []
             var syncedKeys = Set<String>()
-            for w in watches where w.isEnabled {   // paused watch → no devices, no fetch
+            for w in watches where w.isEnabled && !w.pool.isDelisted {   // paused or delisted → no devices, no fetch
                 // The watch's normalized identifier — a PRL address for the address pools,
                 // the read-only page URL for F2Pool. Only used to KEY the synced devices, so
                 // an F2Pool watch syncs its rigs like any other (gating on PRLAddress.isValid
@@ -654,24 +761,12 @@ final class PRLStore: ObservableObject {
                                                        synced: &synced)
                     continue
                 }
-                let workers = d.workers.filter { $0.hashrate > 0 }
-                if !workers.isEmpty {
-                    for wk in workers {
-                        let name = "\(w.pool.label)·\(wk.name)"
-                        let key = Self.syncedDeviceKey(pool: w.pool, address: address, worker: wk.name)
-                        // Same (pool, address, worker name) = one device. Skip a repeat so
-                        // two identically-named workers can't both reuse the SAME previous
-                        // device (→ duplicate Device.id → ForEach crash on the next refresh).
-                        guard syncedKeys.insert(key).inserted else { continue }
-                        synced.append(Self.mergedSyncedDevice(name: name, key: key, pearl: wk.hashrate / 1e12,
-                                                              previousByKey: previousByKey,
-                                                              previousByName: previousByName))
-                    }
-                } else if d.hr24hRaw > 0 {   // pool without per-worker hashrate → one device for the address
-                    let name = "\(w.pool.label)·\(address.suffix(6))"
-                    let key = Self.syncedDeviceKey(pool: w.pool, address: address, worker: nil)
-                    guard syncedKeys.insert(key).inserted else { continue }
-                    synced.append(Self.mergedSyncedDevice(name: name, key: key, pearl: d.hr24hRaw / 1e12,
+                for rig in Self.syncRigs(pool: w.pool, address: address, data: d) {
+                    // Same (pool, address, worker name) = one device. Skip a repeat so
+                    // two identically-named workers can't both reuse the SAME previous
+                    // device (→ duplicate Device.id → ForEach crash on the next refresh).
+                    guard syncedKeys.insert(rig.key).inserted else { continue }
+                    synced.append(Self.mergedSyncedDevice(name: rig.name, key: rig.key, pearl: rig.pearl,
                                                           previousByKey: previousByKey,
                                                           previousByName: previousByName))
                 }
@@ -682,13 +777,86 @@ final class PRLStore: ObservableObject {
             // name collision across different addresses can still make mergedSyncedDevice
             // reuse one previous device twice, and a duplicate id crashes ForEach($devices).
             self.devices = Self.withUniqueIDs(manual + synced)
+            self.reconcileGroups(previous: previousSynced)
             self.syncing = false
+            self.hashrateRefreshedAt = Date()
             self.refreshActualIncome()
         }
     }
 
     private static func syncedDeviceKey(pool: PoolKind, address: String, worker: String?) -> String {
         [pool.rawValue, address.lowercased(), worker ?? "_address"].joined(separator: "|")
+    }
+
+    /// One rig as the pool reports it: its device key, default name and hashrate (Pearl).
+    struct SyncRig: Equatable { let key: String; let name: String; let pearl: Double }
+    /// A watch's rigs, each at its 24h average where the pool publishes one per rig (else its
+    /// freshest figure); a pool without per-rig figures gives one rig for the address.
+    /// `idle` keeps rigs the pool lists at 0 — the refresh's view; a sync leaves them out.
+    static func syncRigs(pool: PoolKind, address: String, data d: WatchData, idle: Bool = false) -> [SyncRig] {
+        let workers = d.workers.filter { idle || $0.hashrate > 0 }
+        if !workers.isEmpty {
+            return workers.map {
+                SyncRig(key: syncedDeviceKey(pool: pool, address: address, worker: $0.name),
+                        name: "\(pool.label)·\($0.name)", pearl: $0.hashrate / 1e12)
+            }
+        }
+        guard idle || d.hr24hRaw > 0 else { return [] }   // (idle: no rigs listed at all)
+        return [SyncRig(key: syncedDeviceKey(pool: pool, address: address, worker: nil),
+                        name: "\(pool.label)·\(address.suffix(6))", pearl: d.hr24hRaw / 1e12)]
+    }
+
+    // MARK: keep synced devices' hashrate current
+
+    private var hashrateRefreshedAt: Date?
+    private var refreshingHashrates = false
+    /// Re-read each synced device's 24h hashrate — what its earnings are computed from — from
+    /// its pool, at most every 10 minutes, so the figures don't freeze at the day of the sync.
+    /// Only rigs already in the list change: adding new ones and dropping gone ones is still
+    /// 从矿池同步's. A rig the pool no longer lists, or a pool that fails, keeps its figure.
+    func refreshSyncedHashrates(force: Bool = false) {
+        guard hasSyncedDevices, !syncing, !refreshingHashrates else { return }
+        if !force, let at = hashrateRefreshedAt, Date().timeIntervalSince(at) < 600 { return }
+        let prefixes = Set(devices.compactMap { d in d.sourceKey.flatMap { k in k.lastIndex(of: "|").map { String(k[..<$0]) } } })
+        let watches: [(PoolWatch, String)] = PoolStore.storedWatches().compactMap { w in
+            guard w.isEnabled, !w.pool.isDelisted, let a = normalizeWatchAddress(w.pool, w.address)?.lowercased(),
+                  prefixes.contains(w.pool.rawValue + "|" + a) else { return nil }
+            return (w, a)
+        }
+        guard !watches.isEmpty else { return }
+        refreshingHashrates = true
+        let generation = poolGeneration
+        Task { [weak self] in
+            var read: [(PoolWatch, String, WatchData)] = []
+            await withTaskGroup(of: (PoolWatch, String, WatchData?).self) { group in
+                for (w, a) in watches { group.addTask { (w, a, await fetchWatchData(w)) } }
+                for await (w, a, d) in group { if let d, d.error == nil, d.found { read.append((w, a, d)) } }
+            }
+            guard let self else { return }
+            self.refreshingHashrates = false
+            // A sync (or an account switch) since then owns the list now.
+            guard generation == self.poolGeneration, !self.syncing else { return }
+            self.hashrateRefreshedAt = Date()
+            var rates: [String: Double] = [:]
+            for (w, a, d) in read {
+                for rig in Self.syncRigs(pool: w.pool, address: a, data: d, idle: true) where rates[rig.key] == nil {
+                    rates[rig.key] = rig.pearl
+                }
+            }
+            if let next = Self.withHashrates(self.devices, rates) { self.devices = next }
+        }
+    }
+    /// `devs` with each synced device's hashrate replaced by its key's in `rates`; nil when
+    /// nothing changes (so an unchanged refresh writes nothing and syncs nothing).
+    static func withHashrates(_ devs: [Device], _ rates: [String: Double]) -> [Device]? {
+        var changed = false
+        let next = devs.map { d -> Device in
+            guard d.synced, let key = d.sourceKey, let p = rates[key], p.isFinite, p >= 0,
+                  abs(p - (d.customPearl ?? 0)) > 1e-9 else { return d }
+            var d = d; d.customPearl = p; changed = true
+            return d
+        }
+        return changed ? next : nil
     }
 
     private static func preservePreviousSyncedDevices(pool: PoolKind, address: String,

@@ -35,7 +35,7 @@ struct SharedPublicDataTests {
         #expect(fortune.payoutComparisons.map(\.scheme) == ["PPS", "PPLNS"])
         #expect(fortune.payoutComparisons.map(\.grossPerPH) == [100, 80])
         #expect(fortune.payoutComparisons.map(\.realFeePercent) == [nil, nil])
-        #expect(fortune.hashrateHistory.map(\.hashrate) == [100, 110, nil])
+        #expect(fortune.hashrateHistory.map(\.hashrate) == [100, 110])
         #expect(fortune.lifetimeBlocks == 1000)
         let unknown = try #require(rows.first { $0.name == "Unknown Pool" })
         #expect(unknown.poolHashrate == nil)
@@ -53,17 +53,6 @@ struct SharedPublicDataTests {
         #expect(config.diffGrowthMonthly == 200)
     }
 
-    @Test func sharedRowsKeepPersonalSettlementObservationsLocal() throws {
-        let snapshot = try snapshot()
-        let data = Data("""
-        [{"pool":"Pearl Fortune","scheme":"PPS","netPRL":90,"expectedPRL":100,"start":100,"end":200,"measuredAt":250,"estimated":false,"sampleCount":10,"theoryBasis":"hashrate_chain"}]
-        """.utf8)
-        let rows = PoolsOverviewStore.applyMeasurements(PoolsOverviewStore.build(snapshot), data: data)
-        let row = try #require(rows.first { $0.name == "Pearl Fortune" })
-        #expect(close(try #require(row.realFeePercent), 10))
-        #expect(row.payoutComparisons.last?.realFeePercent == nil)
-    }
-
     @Test func aFreshInstallReadsRealFeesFromTheSharedServerResponse() throws {
         var document = try #require(try JSONSerialization.jsonObject(with: Fixture.data("shared_overview.json")) as? [String: Any])
         var value = try #require(document["snapshot"] as? [String: Any])
@@ -79,7 +68,6 @@ struct SharedPublicDataTests {
         #expect(pool.ppsMeasurement?.start == 100)
         #expect(pool.ppsMeasurement?.estimated == true)
         #expect(pool.payoutComparisons.last?.realFeePercent == nil)
-        #expect(PoolsOverviewStore.applyMeasurements([pool]).first?.realFeePercent == pool.realFeePercent)
     }
 
     private func snapshot(editing edit: (inout [[String: Any]]) throws -> Void) throws -> SharedOverview {
@@ -107,7 +95,7 @@ struct SharedPublicDataTests {
         return try #require(PoolsOverviewStore.build(decoded).first { $0.name == "Pearl Fortune" })
     }
 
-    /// The service's shared-reward estimate (PPLNS, PROP, and PearlHash's unnamed scheme) reaches
+    /// The service's shared-reward estimate (PPLNS, PROP) reaches
     /// its payout as on the Web: shown with "≈" over its own window, the cost a miner keeps
     /// stays the fee, and the row sorts by its first Real Cost.
     @Test func sharedRewardPayoutsShowTheServicesRealCostEstimate() throws {
@@ -143,13 +131,11 @@ struct SharedPublicDataTests {
                      row("https://pearl.luckypool.io/", "Lucky Pool", scheme: NSNull(), fee: 1, cost: 3.5),
                      row("https://solo.example/", "Solo", scheme: "SOLO", fee: 1, cost: 40, solo: true)]
         }
-        let pools = PoolsOverviewStore.build(decoded)
+        let pools = PoolsOverviewStore.listed(PoolsOverviewStore.build(decoded))
         let hero = try #require(pools.first { $0.name == "HeroMiners" })
         #expect(hero.feeType == "PROP" && !hero.isPPS)
         #expect(hero.realFeePercent == nil)                             // HeroMiners requires rolling evidence, including its uncertainty.
-        let pearlhash = try #require(pools.first { $0.name == "PearlHash" })
-        #expect(pearlhash.payoutComparisons.map(\.scheme) == ["—"])
-        #expect(pearlhash.realFeePercent == nil)                        // PearlHash also requires rolling evidence.
+        #expect(!pools.contains { $0.name == "PearlHash" })              // Delisted at its request (2026-11-17).
         let lucky = try #require(pools.first { $0.name == "Lucky Pool" })
         #expect(lucky.payoutComparisons.map(\.scheme) == ["—"])
         #expect(close(try #require(lucky.realFeePercent), 3.5))
@@ -210,6 +196,19 @@ struct SharedPublicDataTests {
         #expect(jetski.realCostFewBlocks(jetski.payoutComparisons[1]) == 47.82405635451607)
         #expect(jetski.realCostFewBlocks(jetski.payoutComparisons[0]) == nil)     // PPS: a settlement, not a sample
         #expect(PoolOverview.realCostMinBlocks == 100)
+        // Jetski's window reaches back up to 30 days (its ⓘ says so); other pools keep the week.
+        #expect(!jetski.realCostLongSpan)
+        let skiRows = PoolsOverviewStore.build(try snapshot { rows in
+            let i = try #require(rows.firstIndex { $0["name"] as? String == "Pearl Fortune" })
+            rows[i]["id"] = "https://pearl.jetskipool.ai/"
+        })
+        let ski = try #require(skiRows.first { $0.name == "Pearl Fortune" })
+        #expect(ski.realCostLongSpan)
+        let ioRows = PoolsOverviewStore.build(try snapshot { rows in
+            let i = try #require(rows.firstIndex { $0["name"] as? String == "Pearl Fortune" })
+            rows[i]["id"] = "https://pearlhash.io/"
+        })
+        #expect(try #require(ioRows.first { $0.name == "Pearl Fortune" }).realCostLongSpan)
         // A figure, a big enough week or no week: something else explains it.
         for row in [try pf(47.8, realFee: 1), try pf(100), try pf(279), try pf(nil), try pf(0), try pf("47")] {
             #expect(row.realCostFewBlocks(row.payoutComparisons[1]) == nil)
@@ -230,9 +229,26 @@ struct SharedPublicDataTests {
         }
         let live = try pf(orphans: ["start": 1, "end": 2, "blocks": 322, "orphans": 4, "source": "chain"] as [String: Any])
         let parts = try #require(live.payoutComparisons[1].realFeeBreakdown)
-        #expect(parts.fee == 2 && parts.orphanPercent == 1.24 && parts.other == 0.23 && parts.total == 3.47)
+        // Multiplicative fallback: (1 - 0.02) * (4 / 322) * 100 = 1.2174% -> 1.22%, other = 3.47 - 2 - 1.22 = 0.25%.
+        #expect(parts.fee == 2 && parts.orphanPercent == 1.22 && parts.other == 0.25 && parts.total == 3.47)
         #expect(parts.orphans == PoolOrphans(SharedOverview.Orphans(blocks: 322, orphans: 4)))
         #expect(live.payoutComparisons[0].realFeeBreakdown == nil)
+        // Server-sent same-window multiplicative breakdown wins over 7-day row.orphans (fixes 30d Jetski "-3.67%" mismatch).
+        let jetski = try snapshot { rows in
+            let i = try #require(rows.firstIndex { $0["name"] as? String == "Pearl Fortune" })
+            rows[i]["orphans"] = ["start": 1, "end": 2, "blocks": 23, "orphans": 1, "source": "pool"] as [String: Any]
+            var payouts = try #require(rows[i]["payouts"] as? [[String: Any]])
+            payouts[1].merge(["fee": 1, "realFeePercent": 1.68275862, "realFeeEstimated": true,
+                              "realFeePeriod": ["start": 100, "end": 100 + 30 * 86400],
+                              "realFeeBreakdown": ["feePercent": 1, "orphans": 1, "blocks": 145,
+                                                   "orphanPercent": 0.68275862, "otherPercent": 0, "totalPercent": 1.68275862,
+                                                   "days": 30, "capped": false]] as [String: Any]) { $1 }
+            rows[i]["payouts"] = payouts
+        }
+        let jRow = try #require(PoolsOverviewStore.build(jetski).first { $0.name == "Pearl Fortune" })
+        let jParts = try #require(jRow.payoutComparisons[1].realFeeBreakdown)
+        #expect(jParts.fee == 1 && jParts.orphanPercent == 0.68 && jParts.other == 0 && jParts.total == 1.68 && jParts.days == 30)
+        #expect(jParts.orphans == PoolOrphans(SharedOverview.Orphans(blocks: 145, orphans: 1)))
         let unreadable: [Any] = ["many", ["blocks": 0, "orphans": 0], ["blocks": 10, "orphans": 11],
                                  ["blocks": 10, "orphans": -1], ["blocks": "10", "orphans": 1], NSNull()]
         for orphans in unreadable {
@@ -245,7 +261,7 @@ struct SharedPublicDataTests {
         // The rest can be negative, and an even split reads 0, never "−0".
         let below = try #require(RealFeeBreakdown(fee: 1, realCost: 0.5,
                                                   orphans: PoolOrphans(SharedOverview.Orphans(blocks: 100, orphans: 1))))
-        #expect(below.orphanPercent == 1 && below.other == -1.5)
+        #expect(below.orphanPercent == 0.99 && below.other == -1.49)
         let even = try #require(RealFeeBreakdown(fee: 1, realCost: 1.001, orphans: nil))
         #expect(even.other == 0 && even.other.sign == .plus)
         #expect(RealFeeBreakdown(fee: nil, realCost: 3, orphans: nil) == nil)
@@ -322,18 +338,23 @@ struct SharedPublicDataTests {
         #expect(await loader.calls == 3)
     }
 
-    @Test func expiredDataCannotBePresentedAsAFreshSharedResult() async throws {
+    /// With no other source left, an old snapshot (the server serves one up to 30 minutes old
+    /// while a pool lags) is shown under its own time rather than blanking the table — but never
+    /// cached as fresh: the next visit asks again.
+    @Test func anExpiredSnapshotIsShownAsItsOwnTimeButNotCached() async throws {
         let snapshot = try snapshot()
         let loader = SharedOverviewTestLoader(snapshot)
         let client = SharedPublicData(load: { try await loader.load() })
         let date = Date(timeIntervalSince1970: snapshot.ts + 901)
-        for _ in 0..<2 {
-            do {
-                _ = try await client.overview(at: date)
-                Issue.record("expired data was accepted")
-            } catch { #expect((error as? URLError)?.code == .badServerResponse) }
-        }
+        for _ in 0..<2 { #expect(try await client.overview(at: date).ts == snapshot.ts) }
         #expect(await loader.calls == 2)
+    }
+
+    /// A reply with nothing in it is an error, not an empty table.
+    @Test func anEmptySnapshotIsAnError() async throws {
+        let empty = try JSONDecoder().decode(SharedOverview.self, from: Data(#"{"ok":true,"ts":1000,"source":"lordofpearls","rows":[],"partial":false,"stale":false}"#.utf8))
+        let client = SharedPublicData(load: { empty })
+        await #expect(throws: URLError.self) { _ = try await client.overview(at: Date(timeIntervalSince1970: 1000)) }
     }
 }
 
@@ -400,34 +421,6 @@ struct ChainIncomeTests {
 
 @MainActor
 struct PoolsOverviewTests {
-    @Test func historyDecodesDeltasAndPreservesMissingSamples() throws {
-        let pool = try JSONDecoder().decode(MPSPool.self, from: Data(#"{"hashrate":45,"history_start":1000,"history_interval":3600,"history":[100,10,-20,"x",50,-5],"lastblocktime":"900"}"#.utf8))
-        #expect(pool.hashrateHistory.map(\.hashrate) == [100, 110, 90, nil, 140, 135])
-        #expect(pool.hashrateHistory.map(\.time) == [1000, 4600, 8200, 11800, 15400, 19000])
-        #expect(pool.lastBlockDate == Date(timeIntervalSince1970: 900))
-    }
-
-    @Test func malformedOptionalHistoryDoesNotDiscardPool() throws {
-        let coin = try JSONDecoder().decode(MPSCoin.self, from: Data(#"{"data":[{"url":"https://pearlhash.xyz","hashrate":100,"history":"unavailable","history_interval":-1,"lastblocktime":"—"}]}"#.utf8))
-        #expect(coin.data.count == 1)
-        #expect(coin.data.first?.hps == 100)
-        #expect(coin.data.first?.hashrateHistory.isEmpty == true)
-        #expect(coin.data.first?.lastBlockDate == nil)
-    }
-
-    @Test func overviewJoinsHistoryByPoolAndKeepsPrimaryHashrate() throws {
-        let coin = try JSONDecoder().decode(MPSCoin.self, from: Data(#"{"data":[{"url":"https://pool.kryptex.com/prl","pool_id":"pool.kryptex.com","hashrate":900,"history_start":1000,"history_interval":3600,"history":[200,10],"hashrate_average_7d":205,"lastblocktime":1200}]}"#.utf8))
-        let chain = try JSONDecoder().decode(LOPPublic.self, from: Data(#"{"leaderboard":{"recent_blocks":[{"time":1400,"pool":{"url":"https://prl.kryptex.network/"}},{"time":1500,"pool":{"url":"https://unrelated.example/"}}]},"lifetime":{"top":[{"blocks":50,"pool":{"url":"https://prl.kryptex.network/"}},{"blocks":10,"pool":{"url":"https://prl.kryptex.network/"}},{"blocks":100,"pool":{"url":"https://unrelated.example/"}}]}}"#.utf8))
-        let rows = [LOPPool(name: "Kryptex Pool", url: "https://prl.kryptex.network/", hashrate: 300)]
-        let pools = PoolsOverviewStore.build(rows, chain: chain, heroHashrate: nil, mps: coin)
-        let pool = try #require(pools.first)
-        #expect(pool.poolHashrate == 300)
-        #expect(pool.hashrateHistory.map(\.hashrate) == [200, 210])
-        #expect(pool.averageHashrate7d == 205)
-        #expect(pool.lastBlockDate == Date(timeIntervalSince1970: 1400))
-        #expect(pool.lifetimeBlocks == 60)
-    }
-
     private func observation(net: Double, expected: Double, pool: String = "Example", scheme: String = "PPS") -> PPSFeeMeasurement {
         PPSFeeMeasurement(pool: pool, scheme: scheme, netPRL: net, expectedPRL: expected,
                           start: 100, end: 200, measuredAt: 300, estimated: false, sampleCount: 1,
@@ -440,14 +433,7 @@ struct PoolsOverviewTests {
         #expect(pricing.realFeePercent == nil)
         pricing.theoryBasis = nil
         #expect(pricing.realFeePercent == nil)
-        let base = PoolOverview(id: "fortune", name: "Pearl Fortune", site: "https://pearlfortune.org",
-                                gradient: Pearl.wash, feeType: "PPS")
-        let data = try JSONEncoder().encode([pricing])
-        #expect(PoolsOverviewStore.applyMeasurements([base], data: data).first?.realFeePercent == nil)
-        pricing.theoryBasis = "pool_pps_pricing"
-        let independent = observation(net: 90, expected: 100, pool: "Pearl Fortune")
-        let mixed = try JSONEncoder().encode([pricing, independent])
-        #expect(close(try #require(PoolsOverviewStore.applyMeasurements([base], data: mixed).first?.realFeePercent), 10))
+        #expect(close(try #require(observation(net: 90, expected: 100, pool: "Pearl Fortune").realFeePercent), 10))
     }
 
     @Test func realCostUsesMeasuredCreditsWithoutDeclaredFeeAndPreservesNegativeValues() throws {
@@ -506,135 +492,11 @@ struct PoolsOverviewTests {
         #expect(solo.realFeePercent == nil)
     }
 
-    @Test func fortuneContractsUseTheSameWindowWithoutDuplicatingPoolHashrate() throws {
-        let summary = try JSONDecoder().decode(PFSummary.self, from: Data(#"{"pool_stats":{"pool_fee_rate":0.02,"rolling_stats":[{"hours":1,"hashrate":2e15},{"hours":24,"hashrate":1e15,"total_coins":80,"expected_coins":100,"block_count":25}]}}"#.utf8))
-        let rows = [LOPPool(name: "PF", url: "https://pearlfortune.org", blocks24h: 40,
-                            feePercent: 5, payout: "PPS", hashrate: 3e15)]
-        let pools = PoolsOverviewStore.build(rows, chain: nil, heroHashrate: nil, mps: nil, fortune: summary)
-        #expect(pools.count == 1)
-        let pool = try #require(pools.first)
-        #expect(pool.poolHashrate == 2e15)
-        let contracts = pool.payoutComparisons
-        #expect(contracts.map(\.scheme) == ["PPS", "PPLNS"])
-        #expect(contracts.map(\.feePercent) == [4, 2])                 // PF's PPS fee, 4% since 2026-10
-        #expect(contracts[0].realFeePercent == nil)
-        #expect(contracts[0].estimated)
-        #expect(contracts[1].realFeePercent == nil)
-        #expect(pool.realFeePercent == nil)
-        #expect(!contracts[1].estimated)
-        var measured = pool
-        measured.ppsMeasurement = observation(net: 95, expected: 100, pool: "Pearl Fortune")
-        #expect(close(try #require(measured.realFeePercent), 5))
-        #expect(measured.payoutComparisons[1].realFeePercent == nil)
-    }
-
-    @Test func ppsIncomeIgnoresPoolLuckAndMissingFortuneTheoryStaysUnknown() throws {
-        let chain = try JSONDecoder().decode(LOPPublic.self, from: try Fixture.data("lordofpearls_public.json"))
-        let rows = [LOPPool(name: "PPS", url: "https://pps.example", blocks24h: 0,
-                            feePercent: 3, payout: "PPS", hashrate: 1e15)]
-        let pool = try #require(PoolsOverviewStore.build(rows, chain: chain, heroHashrate: nil, mps: nil).first)
-        #expect(pool.payoutComparisons[0].realFeePercent == nil)
-        #expect(pool.payoutComparisons[0].estimated)
-        var pf = PoolOverview(id: "pf", name: "Pearl Fortune", site: "https://pearlfortune.org", gradient: pool.gradient,
-                              earningsPerPH: 100, theoreticalEarningsPerPH: 200, feePercent: 5)
-        let missing = try JSONDecoder().decode(PFSummary.self, from: Data(#"{"pool_stats":{"rolling_stats":[{"hours":24,"hashrate":1e15,"total_coins":80,"block_count":25}]}}"#.utf8))
-        PoolsOverviewStore.applyFortune(&pf, missing)
-        #expect(pf.payoutComparisons.allSatisfy { $0.realFeePercent == nil })
-    }
-
-    /// Every row of one table shares one network hashrate, so the 占比 column adds up: PF's
-    /// own figure is only for its stand-alone row, which has no other.
-    @Test func fortuneKeepsTheTablesNetworkHashrate() throws {
-        let summary = try JSONDecoder().decode(PFSummary.self, from: Data(#"{"stats":{"network_hashrate":"40 EH/s"},"pool_stats":{"rolling_stats":[{"hours":24,"hashrate":2e18,"total_coins":80,"expected_coins":90,"block_count":25}]}}"#.utf8))
-        var inTable = PoolOverview(id: "pf", name: "Pearl Fortune", site: "https://pearlfortune.org", gradient: Pearl.wash,
-                                   networkHashrate: 32e18)
-        PoolsOverviewStore.applyFortune(&inTable, summary)
-        #expect(inTable.networkHashrate == 32e18)
-        #expect(inTable.share == 2e18 / 32e18)
-        var alone = PoolOverview(id: "pf", name: "Pearl Fortune", site: "https://pearlfortune.org", gradient: Pearl.wash)
-        PoolsOverviewStore.applyFortune(&alone, summary)
-        #expect(alone.networkHashrate == 40e18)
-    }
-
-    @Test func datedMeasurementsMatchThePoolAndContract() throws {
-        let base = PoolOverview(id: "k", name: "Kryptex", site: "https://pool.kryptex.com/prl",
-                                gradient: Pearl.wash, feeType: "PPS+")
-        let right = observation(net: 92, expected: 100, pool: "Kryptex", scheme: "PPS+")
-        let wrongScheme = observation(net: 1, expected: 100, pool: "Kryptex", scheme: "PPS")
-        let wrongPool = observation(net: 1, expected: 100, pool: "Other", scheme: "PPS+")
-        let data = try JSONEncoder().encode([right, wrongScheme, wrongPool])
-        let rows = PoolsOverviewStore.applyMeasurements([base], data: data)
-        #expect(close(try #require(rows.first?.realFeePercent), 8))
-        #expect(rows.first?.ppsMeasurement?.start == 100)
-        #expect(PoolsOverviewStore.applyMeasurements([base], data: Data("corrupt".utf8)).first?.realFeePercent == nil)
+    @Test func aMeasurementNeedsAnOrderedWindow() throws {
         let invalidWindow = PPSFeeMeasurement(pool: "Kryptex", scheme: "PPS+", netPRL: 92, expectedPRL: 100,
                                                start: 200, end: 100, measuredAt: 300, estimated: false, sampleCount: 1,
                                                theoryBasis: "hashrate_chain")
         #expect(invalidWindow.realFeePercent == nil)
-    }
-
-    @Test func miningPoolStatsSharedPoolsKeepYieldsWithoutRealCosts() throws {
-        let coin = try JSONDecoder().decode(MPSCoin.self, from: Data(#"{"nethash_estimat":1e18,"block_time_average":86.4,"supply":{"emission24":10000},"data":[{"pool_id":"observed","url":"https://observed.example","hashrate":1e17,"fee":2,"feetype":"PPLNS","blocks_1000":50},{"pool_id":"zero","url":"https://zero.example","hashrate":1e17,"fee":2,"feetype":"PPLNS","blocks_1000":0},{"pool_id":"missing","url":"https://missing.example","hashrate":1e17,"fee":2,"feetype":"PPLNS"}]}"#.utf8))
-        let pools = PoolsOverviewStore.build(coin)
-        let observed = try #require(pools.first { $0.name == "observed" })
-        #expect(close(try #require(observed.earningsPerPH), 5))
-        #expect(close(try #require(observed.theoreticalEarningsPerPH), 10))
-        #expect(observed.realFeePercent == nil)
-        #expect(observed.payoutComparisons[0].realFeePercent == nil)
-        let zero = try #require(pools.first { $0.name == "zero" })
-        #expect(zero.payoutComparisons[0].realFeePercent == nil)
-        #expect(zero.payoutComparisons[0].estimated)
-        let missing = try #require(pools.first { $0.name == "missing" })
-        #expect(missing.payoutComparisons[0].realFeePercent == nil)
-    }
-
-    @Test func lordOfPearlsTableParses() throws {
-        let rows = LOPPool.parse(try Fixture.string("lordofpearls_pools.html"))
-        #expect(rows.count >= 5)
-        #expect(rows.allSatisfy { !$0.name.isEmpty })
-        #expect(rows.contains { ($0.hashrate ?? 0) > 1e15 })
-    }
-
-    /// Both tabs now use one network hashrate: 难度 × 2^48 ÷ 24h 出块时间.
-    @Test func overviewShareUses24hNetworkHashrate() throws {
-        let chain = try JSONDecoder().decode(LOPPublic.self, from: try Fixture.data("lordofpearls_public.json"))
-        let n24 = try #require(chain.networkHashrate24h)
-        let diff = try #require(chain.difficulty)
-        let bt = try #require(chain.blockTime24h ?? chain.blockTimeSec)
-        #expect(close(n24, diff * prlWorkPerDifficulty / bt))
-        let rows = [LOPPool(name: "AlphaMine", url: "https://pearl.alphapool.tech", hashrate: n24 / 10)]
-        let pools = PoolsOverviewStore.build(rows, chain: chain, heroHashrate: nil, mps: nil)
-        #expect(close(try #require(pools.first?.share), 0.1))
-    }
-
-    /// HeroMiners' pool `hashrate` is >>32; without `realHashrate` it must be scaled back up.
-    @Test func heroMinersFallbackHashrateIsScaled() throws {
-        let s = try JSONDecoder().decode(HeroPoolStats.self, from: Data(#"{"pool":{"hashrate":803000000}}"#.utf8))
-        #expect(close(try #require(s.poolHashrate), 803_000_000.0 * HeroMinersSource.hashScale))
-        let real = try JSONDecoder().decode(HeroPoolStats.self,
-                                            from: Data(#"{"pool":{"hashrate":803000000,"realHashrate":3.45e18}}"#.utf8))
-        #expect(real.poolHashrate == 3.45e18)
-    }
-
-    /// Without the service, HeroMiners still reads its scheme and fee from its own config: the
-    /// aggregators list it as PPLNS, it pays PROP. An unreadable scheme keeps the rest.
-    @Test func heroMinersOwnConfigNamesItsSchemeAndFee() throws {
-        let cases: [(String, String?)] = [(#"{"config":{"fee":0,"rewardScheme":"prop"}}"#, "PROP"),
-                                          (#"{"config":{"fee":0,"rewardScheme":" PROP%0|SOLO%0 "}}"#, "PROP"),
-                                          (#"{"config":{"fee":0,"rewardScheme":7}}"#, nil),
-                                          (#"{"config":{"fee":0,"rewardScheme":"—"}}"#, nil),
-                                          (#"{"config":{"fee":0}}"#, nil)]
-        for (json, scheme) in cases {
-            let stats = try JSONDecoder().decode(HeroPoolStats.self, from: Data(json.utf8))
-            #expect(stats.config?.scheme == scheme, "\(json)")
-            #expect(stats.config?.fee?.value == 0)
-        }
-        let rows = [LOPPool(name: "HeroMiners", url: "https://pearl.herominers.com", feePercent: 1, payout: "PPLNS", hashrate: 1e18)]
-        let own = try #require(PoolsOverviewStore.build(rows, chain: nil, heroHashrate: nil, mps: nil,
-                                                       heroFeePercent: 0, heroScheme: "PROP").first)
-        #expect(own.feeType == "PROP" && own.feePercent == 0 && own.feeFromPoolAPI && !own.isPPS)
-        let table = try #require(PoolsOverviewStore.build(rows, chain: nil, heroHashrate: nil, mps: nil).first)
-        #expect(table.feeType == "PPLNS" && table.feePercent == 1 && !table.feeFromPoolAPI)
     }
 }
 
@@ -749,8 +611,8 @@ struct TakeHomeYieldTests {
     }
 }
 
-/// F2Pool's NOCK merged mining: the service's `mergeBonus` and the app's own fallback rows show
-/// the same "+NOCK 约 1–2%" under the fee, and neither touches what a miner keeps.
+/// F2Pool's NOCK merged mining: the service's `mergeBonus` shows "+NOCK 约 1–2%" under the fee and
+/// doesn't touch what a miner keeps.
 @MainActor
 struct MergeBonusTests {
     private struct Contract: Decodable { let snapshot: SharedOverview }
@@ -805,23 +667,6 @@ struct MergeBonusTests {
         }
         let single = try fortune(bonus: ["coin": "NOCK", "minPercent": 1.5, "maxPercent": 1.5])
         #expect(single.payoutComparisons[0].mergeBonus?.minPercent == 1.5)
-    }
-
-    /// Without the service the app builds F2Pool itself, from miningpoolstats (and merges it into the
-    /// lordofpearls table the same way): the same NOCK figures, SOLO and other pools without.
-    @Test func theAppsOwnF2PoolRowCarriesTheSameBonus() throws {
-        let coin = try JSONDecoder().decode(MPSCoin.self, from: Data(#"{"nethash_estimat":1e18,"block_time_average":86.4,"supply":{"emission24":10000},"data":[{"url":"https://www.f2pool.com/coin/pearl","hashrate":2e16,"fee":1,"feetype":"PPS","blocks_1000":20},{"url":"https://www.f2pool.com/solo","hashrate":1e15,"fee":1,"feetype":"SOLO","blocks_1000":1},{"pool_id":"other","url":"https://other.example","hashrate":1e17,"fee":1,"feetype":"PPS","blocks_1000":50}]}"#.utf8))
-        let pools = PoolsOverviewStore.build(coin)
-        let f2 = try #require(pools.first { $0.name == "F2Pool" })
-        #expect(f2.payoutComparisons.map(\.mergeBonus) == [PoolMergeBonus.f2poolNOCK])
-        #expect(f2.payoutComparisons[0].costPercent == 1)
-        #expect(pools.filter { $0.name != "F2Pool" }.allSatisfy { $0.payoutComparisons.allSatisfy { $0.mergeBonus == nil } })
-        let solo = try #require(pools.first { $0.name == "F2Pool SOLO" })
-        #expect(solo.isSolo && solo.payoutComparisons.allSatisfy { $0.mergeBonus == nil })
-        let merged = PoolsOverviewStore.build([], chain: nil, heroHashrate: nil, mps: coin)
-        let row = try #require(merged.first { $0.name == "F2Pool" })
-        #expect(row.fromMiningPoolStats)
-        #expect(row.payoutComparisons.map(\.mergeBonus) == [PoolMergeBonus.f2poolNOCK])
     }
 
     @Test func aBonusTakesACoinAndAnOrderedRange() {
@@ -882,8 +727,7 @@ struct FoundingFeeTests {
 }
 
 /// Peryn's PPS+ Real Cost per fee tier: the service's `realFeeTier` + `realFeeTiers` reach the measured payout for the
-/// ⓘ beside the figure (the shown tier first), a malformed pair is dropped (never the payout), and the fallback path
-/// picks the tier the service would.
+/// ⓘ beside the figure (the shown tier first), and a malformed pair is dropped (never the payout).
 @MainActor
 struct RealFeeTierTests {
     private struct Contract: Decodable { let snapshot: SharedOverview }
@@ -924,24 +768,6 @@ struct RealFeeTierTests {
             #expect(pool.payoutComparisons[0].realFeeTiers == nil)
             #expect(pool.payoutComparisons[0].realFeePercent != nil)
         }
-    }
-
-    @Test func theFallbackPrefersTheStandardTierOverFounding() throws {
-        func tiered(_ tier: String, net: Double) -> PPSFeeMeasurement {
-            var o = PPSFeeMeasurement(pool: "Peryn", scheme: "PPS+", netPRL: net, expectedPRL: 100, start: 100, end: 200,
-                                      measuredAt: 300, estimated: true, sampleCount: 5, theoryBasis: "hashrate_chain")
-            o.tier = tier
-            return o
-        }
-        let data = try JSONEncoder().encode([tiered("founding", net: 99.22), tiered("standard", net: 98.74)])
-        var pool = PoolOverview(id: "peryn", name: "Peryn", site: "https://peryn.ai/", gradient: Pearl.wash, feeType: "PPS+")
-        #expect(abs(try #require(PoolsOverviewStore.applyMeasurements([pool], data: data).first?.realFeePercent) - 1.26) < 1e-9)
-        var payout = PoolPayoutComparison(scheme: "PPS+", feePercent: 1, grossPerPH: nil, theoreticalPerPH: nil, estimated: true)
-        payout.founding = PoolFounding(fee: 0.5, afterFP8Months: nil)
-        pool.sharedPayouts = [payout]
-        #expect(abs(try #require(PoolsOverviewStore.applyMeasurements([pool], data: data).first?.realFeePercent) - 1.26) < 1e-9)
-        let foundingOnly = try JSONEncoder().encode([tiered("founding", net: 99.22)])
-        #expect(abs(try #require(PoolsOverviewStore.applyMeasurements([pool], data: foundingOnly).first?.realFeePercent) - 0.78) < 1e-9)
     }
 }
 
@@ -1009,7 +835,7 @@ struct RollingPoolCostTests {
         return try #require(PoolsOverviewStore.build(wire).first?.payoutComparisons.first)
     }
 
-    @Test func pearlHashRollingShareWorkEstimateCarriesClosedWarningAndAcceptsOverThreeThousandBlocks() throws {
+    @Test func pearlHashRollingRecordIsRefusedAndTheOtherWarningsStay() throws {
         var value = try payload()
         let blocks = 3200, work = 3350.0, foundYield = Double(blocks) / work, ratio = 0.99 * foundYield, percent = (1 - ratio) * 100
         value["fee"] = 1
@@ -1030,13 +856,20 @@ struct RollingPoolCostTests {
         detail["cost95"] = [percent - 3.5, percent + 3.5]
         value["realFeeEstimate"] = detail
         let ph = try comparison(value, id: "https://pearlhash.xyz/", name: "PearlHash")
-        #expect(ph.rollingRequired)
-        #expect(close(try #require(ph.realFeePercent), percent))
-        #expect(ph.realCostWarning == .closedProtocol)
+        #expect(!ph.rollingRequired)
+        #expect(ph.realFeePercent == nil)
+        #expect(ph.realCostWarning == nil)
         var perynPool = PoolOverview(id: "https://peryn.ai/", name: "Peryn", site: "https://peryn.ai/", gradient: Pearl.wash, feeType: "PPS+")
-        perynPool.ppsMeasurement = PPSFeeMeasurement(pool: "Peryn", scheme: "PPS+", netPRL: 98.96, expectedPRL: 100, start: 100, end: 200,
-                                                     measuredAt: 300, estimated: true, sampleCount: 5, theoryBasis: "hashrate_chain")
+        perynPool.ppsMeasurement = PPSFeeMeasurement(pool: "Peryn", scheme: "PPS+", netPRL: 97.31, expectedPRL: 100, start: 100, end: 500,
+                                                     measuredAt: 600, estimated: true, sampleCount: 5, theoryBasis: "hashrate_chain",
+                                                     medianPercent: 2.70, activeDays: 3, from: 200, to: 500)
         #expect(perynPool.payoutComparisons[0].realCostWarning == .peryn)
+        // Peryn uses its per-address medianPercent and active from..to span instead of PRL-weighted netPRL/expectedPRL.
+        #expect(close(try #require(perynPool.payoutComparisons[0].realFeePercent), 2.70))
+        #expect(perynPool.payoutComparisons[0].realFeePeriod?.start == 200 && perynPool.payoutComparisons[0].realFeePeriod?.end == 500)
+        // Peryn PPLNS must NOT carry the PPS+ >50 PH/s warning.
+        #expect(PoolPayoutComparison.poolWarning(id: "https://peryn.ai/", name: "Peryn", isPPS: false) == nil)
+        #expect(PoolPayoutComparison.poolWarning(id: "https://peryn.ai/", name: "Peryn", isPPS: true) == .peryn)
         var f2Pool = PoolOverview(id: "https://www.f2pool.com/", name: "F2Pool", site: "https://www.f2pool.com/", gradient: Pearl.wash, feeType: "PPS")
         f2Pool.ppsMeasurement = PPSFeeMeasurement(pool: "F2Pool", scheme: "PPS", netPRL: 95.63, expectedPRL: 100, start: 100, end: 200,
                                                   measuredAt: 300, estimated: true, sampleCount: 5, theoryBasis: "hashrate_chain")
@@ -1069,5 +902,71 @@ struct RollingPoolCostTests {
         detail["ratio"] = 0.955
         value["realFeeEstimate"] = detail
         #expect(try comparison(value).realFeePercent == nil)
+    }
+}
+
+struct PoolsEmbedURLTests {
+    @Test func buildsEmbedURLWithAppearanceAndClientParams() throws {
+        let url = PoolsEmbedURL.make(lang: "zh-Hans", dark: true, palette: .modern)
+        let comps = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        #expect(comps.scheme == "https")
+        #expect(comps.host == "pearlhub.net")
+        #expect(comps.path == "/")
+        #expect(comps.fragment == "pools")
+        let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        #expect(query["embed"] == "pools")
+        #expect(query["client"] == "apple")
+        #expect(query["lang"] == "zh-Hans")
+        #expect(query["theme"] == "dark")
+        #expect(query["palette"] == "mono")
+
+        let classicLight = PoolsEmbedURL.make(lang: "en", dark: false, palette: .classic)
+        let clQuery = Dictionary(uniqueKeysWithValues: (URLComponents(url: classicLight, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        #expect(clQuery["theme"] == "light")
+        #expect(clQuery["palette"] == "classic")
+    }
+
+    @Test func resolvesSystemAndExplicitLanguagesToSupportedWebCodes() {
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .zhHans, systemPreferred: "en-US") == "zh-Hans")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .ptBR, systemPreferred: "ja-JP") == "pt-BR")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "zh-CN") == "zh-Hans")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "zh-TW") == "zh-Hant")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "zh_HK") == "zh-Hant")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "pt-PT") == "pt-BR")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "ja-JP") == "ja")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: "sv-SE") == "en")
+        #expect(PoolsEmbedURL.resolvedLanguage(selected: .system, systemPreferred: nil) == "en")
+    }
+
+    @Test func navigationPolicyKeepsOnlyEmbeddedPoolsInsideWebView() {
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://pearlhub.net/?embed=pools&client=apple&lang=en#pools")) == .allowInWebView)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://pearlhub.net/?embed=pools&lang=zh-Hans#pools/real-cost/kryptex?scheme=PPS%2B")) == .allowInWebView)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "about:blank")) == .allowInWebView)
+        // Non-embed pearlhub.net routes and external links open outside the WebView.
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://pearlhub.net/privacy.html")) == .openExternally)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://pearlhub.net/#app")) == .openExternally)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://pearlhash.io/")) == .openExternally)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "https://github.com/terryops/prl-hub-server")) == .openExternally)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "mailto:support@pearlhub.net")) == .openExternally)
+        #expect(PoolsEmbedURL.decision(for: URL(string: "javascript:alert(1)")) == .cancel)
+        #expect(PoolsEmbedURL.decision(for: nil) == .cancel)
+    }
+
+    @Test func parsesUsePoolFeeMessageIntoFractionSafely() throws {
+        #expect(close(try #require(PoolsEmbedURL.feeFraction(from: ["pool": "Kryptex", "fee": NSNumber(value: 2.86)])), 0.0286))
+        #expect(close(try #require(PoolsEmbedURL.feeFraction(from: ["fee": NSNumber(value: 0)])), 0))
+        #expect(PoolsEmbedURL.feeFraction(from: ["fee": NSNull()]) == nil)
+        #expect(PoolsEmbedURL.feeFraction(from: ["fee": NSNumber(value: true)]) == nil)
+        #expect(PoolsEmbedURL.feeFraction(from: ["fee": NSNumber(value: -1)]) == nil)
+        #expect(PoolsEmbedURL.feeFraction(from: ["fee": NSNumber(value: 101)]) == nil)
+        #expect(PoolsEmbedURL.feeFraction(from: "not-a-dict") == nil)
+    }
+
+    @Test func generatesSafeJSONAppearanceScript() {
+        let js = PoolsEmbedURL.appearanceScript(lang: "zh-Hans", dark: true, palette: .modern)
+        #expect(js.hasPrefix("window.__pearlEmbed?.setAppearance({"))
+        #expect(js.contains("\"lang\":\"zh-Hans\""))
+        #expect(js.contains("\"theme\":\"dark\""))
+        #expect(js.contains("\"palette\":\"mono\""))
     }
 }

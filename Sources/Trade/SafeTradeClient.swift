@@ -499,6 +499,23 @@ enum SafeTradeError: LocalizedError {
 }
 
 extension SafeTradeError {
+    static func withdrawalMessage(for error: Error, exchange: TradeExchange) -> String {
+        switch error {
+        case is URLError:
+            return Loc("网络连接失败，请检查网络后重试。")
+        case SafeTradeError.decode:
+            return Loc("无法读取交易所返回的信息，请稍后再试。")
+        case SafeTradeError.http(let status, _), SafeTradeError.gateHTTP(let status, _, _):
+            let message = error.localizedDescription
+            guard message.hasPrefix("HTTP ") else { return message }
+            return exchange == .gate
+                ? Loc("Gate 拒绝了这个请求（%@）", "HTTP \(status)")
+                : Loc("SafeTrade 拒绝了这个请求（%@）", "HTTP \(status)")
+        default:
+            return error.localizedDescription
+        }
+    }
+
     /// `{"errors":["account.withdraw.invalid_otp_code"]}` → the error keys.
     static func errorKeys(_ body: String) -> [String] {
         guard let d = body.data(using: .utf8),
@@ -523,6 +540,8 @@ extension SafeTradeError {
         case "account.withdraw.withdraw_disabled": return Loc("SafeTrade 暂停了这条链的提现")
         case "account.withdraw.address_validation", "account.withdraw.missing_address", "account.withdraw.missing_rid":
             return Loc("收款地址无效")
+        case "account.withdraw.address_not_found":
+            return Loc("SafeTrade 未找到该提现地址。请核对收款地址和网络，或在 SafeTrade 地址簿检查该地址。")
         case "account.withdraw.blocked_address_send_back": return Loc("不能提现到 SafeTrade 自己的充值地址")
         case "account.withdraw.non_round_amount": return Loc("数量的小数位太多")
         default: return nil

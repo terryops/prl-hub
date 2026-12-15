@@ -19,18 +19,10 @@ struct HashrateFormatTests {
         #expect(parseHashrate("—") == 0)
         #expect(close(parseHashrate(formatHashrate(123.45e15)), 123.45e15))
     }
-
-    @Test func flexDoubleReadsGroupedStrings() throws {
-        struct Box: Decodable { let a: FlexDouble; let b: FlexDouble; let c: FlexDouble; let d: FlexDouble }
-        let box = try JSONDecoder().decode(Box.self, from: Data(#"{"a":"1,234.5","b":2,"c":null,"d":{"x":1}}"#.utf8))
-        #expect(box.a.value == 1234.5)
-        #expect(box.b.value == 2)
-        #expect(box.c.value == 0)
-        #expect(box.d.value == 0)
-    }
 }
 
-/// Retry policy + HTTP status semantics, over a stubbed URLSession.shared. Serialized: the stub
+/// Every pool read goes to our server (POST pearlhub.net/v1/pool/stats): the request it sends, and
+/// what each answer means for the card — over a stubbed URLSession.shared. Serialized: the stub
 /// registry is global.
 @Suite(.serialized)
 struct PoolRequestTests {
@@ -39,12 +31,23 @@ struct PoolRequestTests {
         StubURLProtocol.reset()
     }
 
-    private let alpha = "pearl.alphapool.tech/api/miner/prl1pk4y24f9qm3pvuzus8qncgpfyuxv79f2xwtfhdmmyfu5k5emurg0shvwtrz"
-    private let alphaAddr = "prl1pk4y24f9qm3pvuzus8qncgpfyuxv79f2xwtfhdmmyfu5k5emurg0shvwtrz"
+    private let stats = "pearlhub.net/v1/pool/stats"
+    private let addr = "prl1pk4y24f9qm3pvuzus8qncgpfyuxv79f2xwtfhdmmyfu5k5emurg0shvwtrz"
+
+    private func reply(_ status: Int, _ json: String = "") -> StubURLProtocol.Reply {
+        .init(status: status, body: Data(json.utf8))
+    }
+    private func fixture(_ pool: String) throws -> StubURLProtocol.Reply {
+        .init(status: 200, body: try Fixture.data("pearlhub_stats_\(pool).json"))
+    }
+    private func sent() throws -> [String: String]? {
+        try JSONSerialization.jsonObject(with: try #require(StubURLProtocol.bodies(stats).last)) as? [String: String]
+    }
 
     @Test func transientClassification() {
         #expect(PoolHTTP.isTransient(PoolHTTPError.status(503)))
         #expect(PoolHTTP.isTransient(PoolHTTPError.status(429)))
+        #expect(PoolHTTP.isTransient(PoolHTTPError.busy(retryAfter: 1)))
         #expect(PoolHTTP.isTransient(URLError(.timedOut)))
         #expect(PoolHTTP.isTransient(URLError(.networkConnectionLost)))
         #expect(!PoolHTTP.isTransient(PoolHTTPError.status(400)))
@@ -53,99 +56,136 @@ struct PoolRequestTests {
         #expect(!PoolHTTP.isTransient(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))))
     }
 
-    /// A 400 is AlphaPool's definitive "can't parse that address" — asked once, not 15 times.
+    /// Every pool the app offers is one the server reads, under the same name (alerts/src/pools.js SOURCES).
+    @Test func everyOfferedPoolIsOneTheServerReads() {
+        let server: Set = ["AlphaPool", "Lucky Pool", "HeroMiners", "Pearl Fortune", "Kryptex", "Jetski", "Peryn", "Pearlhash.io", "F2Pool"]
+        #expect(Set(PoolKind.offered.map(\.rawValue)) == server)
+    }
+
+    /// The pool and the address, nothing else.
+    @Test func sendsPoolAndAddress() async throws {
+        StubURLProtocol.stub(stats, [try fixture("jetski")])
+        let d = try #require(await fetchWatchData(PoolWatch(pool: .jetski, address: addr)))
+        #expect(d.found && d.error == nil)
+        #expect(StubURLProtocol.hits(stats) == 1)
+        #expect(try sent() == ["pool": "Jetski", "addr": addr])
+    }
+
+    /// F2Pool: the read-only key and the account the page was shared under — not the page link.
+    @Test func f2poolSendsKeyAndAccount() async throws {
+        let key = "0123456789abcdef0123456789abcdef"
+        StubURLProtocol.stub(stats, [try fixture("f2pool")])
+        let watch = PoolWatch(pool: .f2pool, address: "https://www.f2pool.com/mining-user-prl/\(key)?user_name=My%20Rig")
+        let d = try #require(await fetchWatchData(watch))
+        #expect(d.found)
+        #expect(try sent() == ["pool": "F2Pool", "addr": key, "acct": "My Rig"])
+        #expect(PearlHubPools.target(.f2pool, "https://www.f2pool.com/mining-user-prl/\(key)") == ["pool": "F2Pool", "addr": key])
+        #expect(PearlHubPools.target(.f2pool, "https://example.com/mining-user/\(key)") == nil)
+    }
+
+    /// `missing` is the pool's own "never seen this address" (未在此矿池) — not 查询失败.
+    @Test func missingIsNotFoundNotAFailure() async throws {
+        StubURLProtocol.stub(stats, [reply(200, #"{"ok":true,"missing":true}"#)])
+        let d = try #require(await fetchWatchData(PoolWatch(pool: .luckyPool, address: addr)))
+        #expect(!d.found && d.error == nil)
+        #expect(StubURLProtocol.hits(stats) == 1)
+    }
+
+    /// A 400 is the server's definitive "not an identifier I take" — asked once, not retried.
     @Test func definitiveFailureIsNotRetried() async {
-        StubURLProtocol.stub(alpha, [.init(status: 400, body: Data())])
-        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: alphaAddr))
-        #expect(StubURLProtocol.hits(alpha) == 1)
+        StubURLProtocol.stub(stats, [reply(400, #"{"ok":false,"error":"bad target"}"#)])
+        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: addr))
+        #expect(StubURLProtocol.hits(stats) == 1)
         #expect(d?.found == false)
         #expect(d?.error != nil)
     }
 
+    /// 502: the pool didn't answer the server — worth another try.
     @Test func transientFailureIsRetriedThenSucceeds() async throws {
-        let idle = try Fixture.data("alphapool_miner_idle.json")
-        StubURLProtocol.stub(alpha, [.init(status: 503, body: Data()), .init(status: 502, body: Data()),
-                                     .init(status: 200, body: idle)])
-        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: alphaAddr))
-        #expect(StubURLProtocol.hits(alpha) == 3)
+        StubURLProtocol.stub(stats, [reply(503), reply(502, #"{"ok":false,"error":"upstream"}"#), try fixture("alphapool")])
+        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: addr))
+        #expect(StubURLProtocol.hits(stats) == 3)
         #expect(d?.found == true)
         #expect(d?.error == nil)
     }
 
-    @Test func retriesStopAtTheWatchDeadline() async {
-        StubURLProtocol.stub(alpha, [.init(status: 503, body: Data())])
+    /// 429 with `retry_after`: the server's reads of that pool are spent until the minute turns,
+    /// and the retry waits exactly that long — still inside the watch's deadline.
+    @Test func busyWaitsAsLongAsTheServerSays() async throws {
+        StubURLProtocol.stub(stats, [reply(429, #"{"ok":false,"error":"busy","retry_after":1}"#), try fixture("alphapool")])
         let start = Date()
-        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: alphaAddr), deadline: 0.3)
+        let d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: addr))
+        #expect(Date().timeIntervalSince(start) >= 1)
+        #expect(StubURLProtocol.hits(stats) == 2)
+        #expect(d?.found == true)
+
+        StubURLProtocol.stub(stats, [reply(429, #"{"retry_after":7}"#)])
+        await #expect(throws: PoolHTTPError.busy(retryAfter: 7)) { _ = try await PoolKind.alphaPool.miner(addr) }
+        StubURLProtocol.stub(stats, [reply(429)])
+        await #expect(throws: PoolHTTPError.status(429)) { _ = try await PoolKind.alphaPool.miner(addr) }
+    }
+
+    @Test func retriesStopAtTheWatchDeadline() async {
+        StubURLProtocol.stub(stats, [reply(503)])
+        var start = Date()
+        var d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: addr), deadline: 0.3)
+        #expect(Date().timeIntervalSince(start) < 2)
+        #expect(d?.error != nil)
+        // A busy wait past the deadline doesn't hold the card either.
+        StubURLProtocol.stub(stats, [reply(429, #"{"retry_after":30}"#)])
+        start = Date()
+        d = await fetchWatchData(PoolWatch(pool: .alphaPool, address: addr), deadline: 0.3)
         #expect(Date().timeIntervalSince(start) < 2)
         #expect(d?.error != nil)
     }
 
-    /// Lucky Pool: 404 is "never mined here"; a 5xx is 查询失败 — they used to look the same.
-    @Test func luckyPoolTellsNotFoundFromBusy() async throws {
-        let path = "pearl.luckypool.io/api/stats_address"
-        StubURLProtocol.stub(path, [.init(status: 404, body: Data(#"{"error":"Address not found"}"#.utf8))])
-        #expect(try await LuckyPoolSource.miner(alphaAddr, scope: .full) == nil)
-
-        StubURLProtocol.stub(path, [.init(status: 503, body: Data())])
-        await #expect(throws: PoolHTTPError.status(503)) {
-            _ = try await LuckyPoolSource.miner(alphaAddr, scope: .full)
-        }
+    /// PearlHash is delisted (2026-11-17): a stored watch still decodes, is never offered, and its read
+    /// asks nothing — the card says why instead. The server refuses it too (410).
+    @Test func delistedPoolIsNeverAsked() async throws {
+        #expect(PoolKind(rawValue: "PearlHash") == .pearlHash)
+        #expect(PoolKind.pearlHash.isDelisted)
+        #expect(!PoolKind.offered.contains(.pearlHash))
+        #expect(PoolKind.offered.count == PoolKind.allCases.count - 1)
+        StubURLProtocol.stub(stats, [try fixture("alphapool")])
+        await #expect(throws: DelistedPool.self) { _ = try await PoolKind.pearlHash.miner(addr) }
+        let watch = PoolWatch(pool: .pearlHash, address: addr, alias: "PH")
+        let data = try #require(await fetchWatchData(watch))
+        #expect(!data.found)
+        #expect(data.error?.contains("PearlHash") == true)
+        #expect(StubURLProtocol.hits(stats) == 0)
+        StubURLProtocol.stub(stats, [reply(410, #"{"ok":false,"error":"delisted"}"#)])
+        await #expect(throws: DelistedPool.self) { _ = try await PoolKind.alphaPool.miner(addr) }
+        #expect(PoolKind.isDelistedRow(name: "PearlHash", urls: []))
+        #expect(PoolKind.isDelistedRow(name: "pearlhash.xyz SOLO", urls: ["https://solo.pearlhash.xyz/"]))
+        #expect(!PoolKind.isDelistedRow(name: "Kryptex", urls: ["https://prl.kryptex.network/"]))
+        // pearlhash.io is another pool, listed: its name carries the domain because "Pearlhash" alone is the delisted one.
+        #expect(!PoolKind.isDelistedRow(name: PoolKind.pearlhashIO.rawValue, urls: ["https://pearlhash.io/"]))
+        #expect(!PoolKind.pearlhashIO.isDelisted && PoolKind.offered.contains(.pearlhashIO))
     }
 
-    /// PearlHash's 404 is its own "never mined here".
-    @Test func pearlHash404IsNotFound() async throws {
-        StubURLProtocol.stub("pearlhash.xyz/api/account/\(alphaAddr)", [.init(status: 404, body: Data())])
-        StubURLProtocol.stub("pearlhash.xyz/api/stats", [.init(status: 200, body: try Fixture.data("pearlhash_stats.json"))])
-        #expect(try await PearlHashSource.miner(alphaAddr, scope: .full) == nil)
-    }
+    /// The widget reads the same endpoint by the stored kind name: Peryn's hourly total (its
+    /// freshest), Kryptex's 30-minute one; nothing at all when the server can't tell.
+    @Test func widgetReadsTheServer() async throws {
+        StubURLProtocol.stub(stats, [try fixture("peryn")])
+        let peryn = try #require(await WidgetFetch.poolLive(kind: "Peryn", address: addr))
+        #expect(peryn.online == 3 && peryn.total == 4)
+        #expect(close(peryn.hashrateRaw, 2_374_365_596_771_335.5))
+        #expect(try sent() == ["pool": "Peryn", "addr": addr])
 
-    /// Jetski: the address goes in the path; the widget reads it by the stored kind name.
-    @Test func jetskiRequestAndWidget() async throws {
-        StubURLProtocol.stub("pearl.jetskipool.ai/api/stats/\(alphaAddr)",
-                             [.init(status: 200, body: try Fixture.data("jetski_miner.json"))])
-        let s = try #require(try await JetskiSource.miner(alphaAddr, scope: .full))
-        #expect(s.workers.count == 4)
-        let live = try #require(await WidgetFetch.poolLive(kind: "Jetski", address: alphaAddr))
-        #expect(live.total == 4)
-        #expect(close(live.hashrateRaw, 658_561_652_053_333.4))
+        StubURLProtocol.stub(stats, [try fixture("pearlhashio")])
+        let io = try #require(await WidgetFetch.poolLive(kind: "Pearlhash.io", address: addr))
+        #expect(io.online == 3 && io.total == 4)
+        #expect(close(io.hashrateRaw, 795_635_934_168_787.6))
+        #expect(try sent() == ["pool": "Pearlhash.io", "addr": addr])
 
-        StubURLProtocol.stub("pearl.jetskipool.ai/api/stats/\(alphaAddr)", [.init(status: 400, body: Data())])
-        await #expect(throws: PoolHTTPError.status(400)) {
-            _ = try await JetskiSource.miner(alphaAddr, scope: .full)
-        }
-    }
+        StubURLProtocol.stub(stats, [try fixture("kryptex")])
+        let kryptex = try #require(await WidgetFetch.poolLive(kind: "Kryptex", address: addr))
+        #expect(kryptex.hashrate == formatHashrate(6_805_439_436_915_416))
+        #expect(kryptex.online == 1 && kryptex.total == 1)
 
-    /// Peryn: one request, the address in the path; the widget reads it by the stored kind name
-    /// and shows the hourly total (Peryn's freshest), not the 24h one.
-    @Test func perynRequestAndWidget() async throws {
-        StubURLProtocol.stub("app.peryn.ai/api/v1/miner/\(alphaAddr)",
-                             [.init(status: 200, body: try Fixture.data("peryn_miner.json"))])
-        let s = try #require(try await PerynSource.miner(alphaAddr, scope: .full))
-        #expect(s.workers.count == 4)
-        let live = try #require(await WidgetFetch.poolLive(kind: "Peryn", address: alphaAddr))
-        #expect(live.online == 3 && live.total == 4)
-        #expect(close(live.hashrateRaw, 2_374_365_596_771_335.5))
-
-        StubURLProtocol.stub("app.peryn.ai/api/v1/miner/\(alphaAddr)", [.init(status: 400, body: Data())])
-        await #expect(throws: PoolHTTPError.status(400)) {
-            _ = try await PerynSource.miner(alphaAddr, scope: .full)
-        }
-    }
-
-    /// The widget's scope reads the rig endpoint alone: Kryptex balance / payouts untouched.
-    @Test func liveScopeSkipsMoneyEndpoints() async throws {
-        let k = "prl1p5ga7tw6vy5rjr59wewzq3u4sp064muwssdglatxdj3wrz0yzqamshydnnk"
-        StubURLProtocol.stub("prl-api.kryptex.network/api/v3/miner/workers/\(k)",
-                             [.init(status: 200, body: try Fixture.data("kryptex_workers.json"))])
-        StubURLProtocol.stub("prl-api.kryptex.network/api/v1/miner/balance/\(k)",
-                             [.init(status: 200, body: try Fixture.data("kryptex_balance.json"))])
-        let s = try #require(try await KryptexSource.miner(k, scope: .live))
-        #expect(StubURLProtocol.hits("prl-api.kryptex.network/api/v1/miner/balance/\(k)") == 0)
-        #expect(s.pending == 0)
-        #expect(close(s.liveRate, 6_805_439_436_915_416))
-
-        let live = try #require(await WidgetFetch.poolLive(kind: "Kryptex", address: k))
-        #expect(live.hashrate == formatHashrate(6_805_439_436_915_416))
-        #expect(live.online == 1 && live.total == 1)
+        StubURLProtocol.stub(stats, [reply(200, #"{"ok":true,"missing":true}"#)])
+        #expect(await WidgetFetch.poolLive(kind: "Kryptex", address: addr) == nil)
+        StubURLProtocol.stub(stats, [reply(502)])
+        #expect(await WidgetFetch.poolLive(kind: "Kryptex", address: addr) == nil)
     }
 }

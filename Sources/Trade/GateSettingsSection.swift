@@ -35,6 +35,8 @@ struct GateSettingsSection: View {
             Button { showingGuide = true } label: {
                 Label(Loc("如何获取 API 密钥"), systemImage: "questionmark.circle")
             }
+            // On this row, not on the Section (see SafeTradeSettingsSection).
+            .sheet(isPresented: $showingGuide) { GateKeyGuide() }
         } header: {
             HStack(spacing: 4) {
                 Text(Loc("Gate API 密钥"))
@@ -42,7 +44,6 @@ struct GateSettingsSection: View {
                              title: Loc("Gate API 密钥"))
             }
         }
-        .sheet(isPresented: $showingGuide) { GateKeyGuide() }
         .onAppear { masked = Self.readMasked() }
         .onReceive(NotificationCenter.default.publisher(for: .cloudSyncDidUpdate)) { _ in
             GateSecrets.invalidateCache()

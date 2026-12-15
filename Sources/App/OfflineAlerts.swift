@@ -54,7 +54,7 @@ struct OfflineAlertWire: Equatable {
     static func list(watches: [PoolWatch], minutes: [UUID: Int], again: [UUID: Int] = [:],
                      max: Int = OfflineAlertStore.maxWatches) -> [OfflineAlertWire] {
         var out: [OfflineAlertWire] = []
-        for w in watches where w.isEnabled {
+        for w in watches where w.isEnabled && !w.pool.isDelisted {   // a delisted pool is never watched
             guard out.count < max, let m = minutes[w.id], OfflineAlertStore.choices.contains(m) else { continue }
             let r = again[w.id].flatMap { OfflineAlertStore.againChoices.contains($0) ? $0 : nil } ?? 0
             var item = OfflineAlertWire(id: w.id.uuidString, pool: w.pool.rawValue, addr: "",

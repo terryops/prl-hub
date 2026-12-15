@@ -42,6 +42,10 @@ struct SafeTradeSettingsSection: View {
             Button { showingGuide = true } label: {
                 Label(Loc("如何获取 API 密钥"), systemImage: "questionmark.circle")
             }
+            // On this row, not on the Section: a modifier on a Section is applied to
+            // every row in it, so each row presented the same sheet and the extra
+            // presentations closed the guide again half a second after it opened.
+            .sheet(isPresented: $showingGuide) { SafeTradeKeyGuide() }
         } header: {
             // The page is already titled 交易（SafeTrade）: the section names what it holds.
             // Where the keys are kept is in the ⓘ (in the header, not a row: a tip inside a
@@ -52,7 +56,6 @@ struct SafeTradeSettingsSection: View {
                              title: Loc("SafeTrade API 密钥"))
             }
         }
-        .sheet(isPresented: $showingGuide) { SafeTradeKeyGuide() }
         .onAppear { masked = Self.readMasked() }
         // Re-read when iCloud pulls settings in (keys themselves sync via the iCloud
         // Keychain, so also drop the memoized reads).

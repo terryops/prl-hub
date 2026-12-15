@@ -1,0 +1,30 @@
+{
+ "ok": true,
+ "pool": "AlphaPool",
+ "ts": 1790475200,
+ "windows": [
+  "live",
+  "hour",
+  "day"
+ ],
+ "rates": {
+  "hour": 0,
+  "day": 0
+ },
+ "pending": 0.92900789,
+ "pendingKind": "pending",
+ "paid": 13.19344688,
+ "workers": [
+  {
+   "name": "4070d",
+   "online": false,
+   "last": 1790472075,
+   "rates": {
+    "live": 0,
+    "hour": 0,
+    "day": 0
+   }
+  }
+ ],
+ "partial": false
+}

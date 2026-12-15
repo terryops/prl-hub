@@ -15,7 +15,11 @@ struct SettingsSection: View {
                 slider(Loc("单位日产 PRL/P"), perUnitPerPBinding, 5...250, 0.5, 2, store.live)
             }
             Section(Loc("成本 / 汇率 / 机柜")) {
-                slider(Loc("电价 $/kWh"), $store.cfg.elec, 0...0.5, 0.005, 3, false)
+                // The rate a group with its own pricing doesn't use — said in the ⓘ; the
+                // local-currency figure is the one most people are billed in.
+                slider(Loc("电价 $/kWh"), $store.cfg.elec, 0...0.5, 0.005, 3, false,
+                       info: Loc("未分组的设备和「默认电价」分组按此计电费。分组可在「我的设备」里单独设电价或免电费。"),
+                       detail: store.localCode == "USD" ? nil : "≈ " + store.groupTerms(nil))
                 slider(Loc("矿池抽水"), $store.cfg.poolFee, 0...0.1, 0.005, 3, false)
                 fxControl
                 Toggle(Loc("机柜功耗"), isOn: $store.powerBudgetEnabled)

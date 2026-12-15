@@ -206,26 +206,15 @@ struct AuditWidgetTests {
     // MARK: G14 — empty or garbled answers are "unknown", never a real zero
 
     @Test func emptyPoolAnswersMeanUnknownNotZero() throws {
-        let empty = Data("{}".utf8)
-        #expect(try AlphaPoolSource.parse(empty, now: 0) == nil)
-        #expect(try LuckyPoolSource.parse(empty, now: 0) == nil)
-        #expect(try HeroMinersSource.parse(empty, now: 0) == nil)
-        #expect(try JetskiSource.parse(empty, now: 0) == nil)
-        #expect(try PerynSource.parse(empty) == nil)
-        #expect(try PearlHashSource.parse(empty, poolHashrate: 0) == nil)
-        #expect(KryptexSource.stats(KryptexMiner(workers: [], balance: nil, payouts: nil)) == nil)
-        #expect(PearlFortuneSource.live(try PoolHTTP.decode(PFEnvelope<PFConnections>.self, from: empty).data) == nil)
-        #expect(F2PoolSource.stats(try PoolHTTP.decode(F2WorkersResp.self, from: empty), revenue: nil, paid: 0) == nil)
-        // Wrong types fail the decode (→ the widget keeps its figures) instead of reading 0.
-        #expect(throws: (any Error).self) { try AlphaPoolSource.parse(Data(#"{"workers":"x"}"#.utf8), now: 0) }
+        // An empty or wrongly typed reply fails (→ the widget keeps its figures) instead of reading 0.
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data("{}".utf8)) }
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data(#"{"ok":true,"rates":{"live":"x"}}"#.utf8)) }
     }
 
     @Test func nonFiniteOrNegativeRatesNeverReachATotal() throws {
         #expect(parseHashrate("nan TH/s") == 0 && parseHashrate("inf TH/s") == 0)
         #expect(parseHashrate("-5 TH/s") == 0 && parseHashrate("1e400 H/s") == 0)
         #expect(parseHashrate("2.5 TH/s") == 2.5e12)
-        let flex = try JSONDecoder().decode([FlexDouble].self, from: Data(#"["nan","inf","1,234.5",null]"#.utf8))
-        #expect(flex.map(\.value) == [0, 0, 1234.5, 0])
 
         var initial = WidgetSnapshot()
         initial.pools = [pool("a")]

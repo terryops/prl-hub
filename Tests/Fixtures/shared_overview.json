@@ -7,7 +7,9 @@
         "hashrate": 3000000000000000,
         "blocks": 40,
         "scheme": "PPS",
-        "fee": 5
+        "fee": 5,
+        "lastBlockTime": 1790121480,
+        "lifetimeBlocks": 1000
       },
       {
         "name": "Unknown Pool",
@@ -37,40 +39,28 @@
           ]
         }
       },
-      "mps": {
-        "block_time_average": 200,
-        "data": [
-          {
-            "url": "https://pearlfortune.org",
-            "hashrate": 9000000000000000,
-            "history_start": 1790114400,
-            "history_interval": 3600,
-            "history": [
-              100,
-              10,
-              "x"
-            ],
-            "hashrate_average_7d": 105,
-            "lastblocktime": 1790121480
-          }
-        ]
-      },
-      "chain": {
-        "lifetime": {
-          "top": [
-            {
-              "blocks": 1000,
-              "pool": {
-                "url": "https://pearlfortune.org"
-              }
-            }
-          ]
-        }
-      },
       "fortuneFees": {
         "chain": "pearl",
         "pool_fee_rate": 0.02,
         "pps_fee_rate": 0.04
+      }
+    },
+    "t": 1790121600,
+    "hashHistory": {
+      "v": 1,
+      "pools": {
+        "https://pearlfortune.org": [
+          [
+            1790114400,
+            100,
+            12
+          ],
+          [
+            1790118000,
+            110,
+            12
+          ]
+        ]
       }
     }
   },
@@ -128,23 +118,19 @@
         ],
         "history": [
           {
-            "ts": 1790114400,
+            "ts": 1790116200,
             "hashrate": 100
           },
           {
-            "ts": 1790118000,
+            "ts": 1790119800,
             "hashrate": 110
-          },
-          {
-            "ts": 1790121600,
-            "hashrate": null
           }
         ],
-        "averageHashrate7d": 105,
+        "averageHashrate7d": null,
         "lastBlockTime": 1790121480,
         "lifetimeBlocks": 1000,
         "trustworthy": true,
-        "source": "lordofpearls",
+        "source": "pool",
         "hashFromPoolAPI": false,
         "feeFromPoolAPI": true,
         "devFee": null
@@ -180,7 +166,7 @@
         "lastBlockTime": null,
         "lifetimeBlocks": null,
         "trustworthy": false,
-        "source": "lordofpearls",
+        "source": "pool",
         "hashFromPoolAPI": false,
         "feeFromPoolAPI": false,
         "devFee": null

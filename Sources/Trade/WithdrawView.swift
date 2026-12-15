@@ -17,6 +17,7 @@ struct WithdrawView: View {
     @State private var otpCode = ""
     @State private var phoneCode = ""
     @State private var confirming = false
+    @State private var submitAfterConfirm = false
     @State private var authenticating = false   // Face ID / passcode prompt up before submitting
     @State private var naming = false          // "保存为常用地址" name prompt
     @State private var presetName = ""
@@ -132,6 +133,7 @@ struct WithdrawView: View {
                 memo = ""
                 amount = ""
                 beneficiaryID = nil
+                submitAfterConfirm = false
                 confirming = false
                 Task { await store.reloadForExchangeChange() }
             }
@@ -158,7 +160,11 @@ struct WithdrawView: View {
                            : "\(store.network?.name ?? "") · \(shortAddr(trimmedAddress))")
             }
             .sheet(isPresented: $managingPresets) { PresetAddressesView(currency: store.currency, store: store) }
-            .sheet(isPresented: $confirming) {
+            .sheet(isPresented: $confirming, onDismiss: {
+                guard submitAfterConfirm else { return }
+                submitAfterConfirm = false
+                submitConfirmed()
+            }) {
                 WithdrawConfirmSheet(
                     amount: "\(fmt(amountValue ?? 0)) \(unit)",
                     fee: "\(fmt(fee)) \(unit)",
@@ -168,8 +174,16 @@ struct WithdrawView: View {
                         ? memo.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
                     address: trimmedAddress,
                     addressName: savedName,
-                    onConfirm: submitConfirmed)
+                    onConfirm: { submitAfterConfirm = true })
             }
+        }
+        .alert(store.failure?.title ?? "", isPresented: Binding(
+            get: { store.failure != nil },
+            set: { if !$0 { store.failure = nil } }
+        ), presenting: store.failure) { _ in
+            Button(Loc("知道了"), role: .cancel) {}
+        } message: { failure in
+            Text(failure.message)
         }
     }
 
@@ -184,7 +198,8 @@ struct WithdrawView: View {
             let ok = await wallet.authenticate(reason: Loc("验证身份以确认提现"))
             authenticating = false
             guard ok else {
-                store.error = wallet.lastError ?? Loc("身份验证未通过，已取消提现")
+                store.failure = .init(title: Loc("提现失败"),
+                                      message: wallet.lastError ?? Loc("身份验证未通过，已取消提现"))
                 wallet.lastError = nil
                 return
             }
@@ -527,6 +542,7 @@ struct WithdrawView: View {
                     #endif
                 if let sendType {
                     Button {
+                        focused = false
                         let ctx = codeSignature
                         Task { await store.sendCode(type: sendType, address: trimmedAddress,
                                                     amount: amountValue ?? 0, context: ctx) }
@@ -550,7 +566,7 @@ struct WithdrawView: View {
                              dismiss: { store.dismissUnverified() })
         }
         if let issue = store.ipIssue { UntrustedIPCard(issue: issue, exchange: trade.exchange) }
-        TradeStatusLines(notice: store.notice, errors: [store.error])
+        TradeStatusLines(notice: store.notice, errors: [store.statusWarning])
     }
 
     @ViewBuilder private var historyCard: some View {

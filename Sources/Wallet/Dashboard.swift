@@ -697,7 +697,17 @@ struct SendView: View {
     private var addressValid: Bool { PRLAddress.isValid(addr, network: store.network) }
     private var canSend: Bool { !preparing && !sending && amountDec > 0 && amountPrecisionOK && !overBalance && addressValid }
 
+    private var recipientWallets: [(id: String, name: String, address: String)] {
+        store.wallets.compactMap { wallet in
+            guard wallet.id != store.activeWalletID, !wallet.isWatchOnly,
+                  let address = wallet.addresses[store.network.rawValue],
+                  PRLAddress.isValid(address, network: store.network) else { return nil }
+            return (wallet.id, wallet.name, address)
+        }
+    }
+
     var body: some View {
+        let wallets = recipientWallets
         ScrollView {
             VStack(alignment: .leading, spacing: Pearl.Space.lg) {
                 Text(Loc("可用余额 %@ PRL", store.balance.available.formatted(.number.precision(.fractionLength(0...8)).locale(LocBundleHolder.shared.locale))))
@@ -713,12 +723,20 @@ struct SendView: View {
                         // Always available — even with no saved contacts you can add a
                         // new address right here (opens the contact editor).
                         Menu {
-                            ForEach(contacts.contacts) { c in
-                                Button { address = c.address; result = nil } label: {
-                                    Text("\(c.name) · \(shortAddr(c.address))")
+                            if !wallets.isEmpty {
+                                Section(Loc("我的钱包")) {
+                                    ForEach(wallets, id: \.id) { wallet in
+                                        recipientOption(wallet.name, address: wallet.address, icon: "wallet.pass")
+                                    }
                                 }
                             }
-                            if !contacts.contacts.isEmpty { Divider() }
+                            if !contacts.contacts.isEmpty {
+                                Section(Loc("通讯录")) {
+                                    ForEach(contacts.contacts) { contact in
+                                        recipientOption(contact.name, address: contact.address, icon: "person.crop.circle")
+                                    }
+                                }
+                            }
                             Button { savingContact = true } label: {
                                 Label(Loc("添加新地址"), systemImage: "person.badge.plus")
                             }
@@ -733,6 +751,9 @@ struct SendView: View {
                         .onChange(of: address) { _, _ in result = nil }
                     if !addr.isEmpty && !addressValid {
                         Text(Loc("地址格式不正确（需为 %@ 开头的 Taproot 地址）", store.network.addressPrefix)).font(.caption).foregroundStyle(.red)
+                    } else if let wallet = wallets.first(where: { $0.address.caseInsensitiveCompare(addr) == .orderedSame }) {
+                        Label(Loc("钱包「%@」", wallet.name), systemImage: "wallet.pass")
+                            .font(.caption).foregroundStyle(.green)
                     } else if let name = contacts.name(for: addr) {
                         Label(Loc("联系人：%@", name), systemImage: "person.crop.circle.fill")
                             .font(.caption).foregroundStyle(.green)
@@ -803,6 +824,16 @@ struct SendView: View {
         // an amount (and above all a MAX) computed for the old one must not carry over.
         .onChange(of: session) { _, _ in
             amount = ""; maxString = nil; maxSession = nil; maxTotalSat = nil; result = nil; prepared = nil
+        }
+    }
+
+    private func recipientOption(_ name: String, address recipient: String, icon: String) -> some View {
+        Button {
+            address = recipient
+            result = nil
+        } label: {
+            Label(name, systemImage: icon)
+            Text(shortAddr(recipient))
         }
     }
 

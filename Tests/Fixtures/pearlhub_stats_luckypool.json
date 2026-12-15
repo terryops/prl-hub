@@ -1,0 +1,51 @@
+{
+ "ok": true,
+ "pool": "Lucky Pool",
+ "ts": 1790475200,
+ "windows": [
+  "live",
+  "hour",
+  "day"
+ ],
+ "rates": {
+  "live": 1896897765508319,
+  "hour": 1590254225893836,
+  "day": 1665315710915441
+ },
+ "pending": 13.29889069,
+ "pendingKind": "withdrawableAndUnconfirmed",
+ "paid": 3039.00403603,
+ "workers": [
+  {
+   "name": "3_solianka",
+   "online": true,
+   "last": 1790475059,
+   "rates": {
+    "live": 410933381489713,
+    "hour": 542403635139075,
+    "day": 531388298626697
+   }
+  },
+  {
+   "name": "RTX3070",
+   "online": true,
+   "last": 1790475079,
+   "rates": {
+    "live": 483453227682159,
+    "hour": 395085918519207,
+    "day": 424016437585383
+   }
+  },
+  {
+   "name": "RTX3070_8",
+   "online": true,
+   "last": 1790475080,
+   "rates": {
+    "live": 1002511156336447,
+    "hour": 652764672235553,
+    "day": 709910974703361
+   }
+  }
+ ],
+ "partial": false
+}

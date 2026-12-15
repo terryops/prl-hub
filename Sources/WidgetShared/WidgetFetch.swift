@@ -114,13 +114,12 @@ enum WidgetFetch {
     }
 
     /// Per-miner REAL-TIME (瞬时) stats for every pool the app supports, through the SAME
-    /// per-pool sources the app's 我的监控 cards use (Sources/WidgetShared/Pools) — so the
-    /// widget and the app compute the same total from the same parsing. `.live` scope reads
-    /// only each pool's rig endpoint. A nil result (network error / not mining here) makes the
-    /// caller keep the app's last snapshot value for that pool.
+    /// server read the app's 我的监控 cards use (PoolKind.miner) — so the widget and the app
+    /// compute the same total from the same reply. A nil result (network error / not mining
+    /// here) makes the caller keep the app's last snapshot value for that pool.
     static func poolLive(kind: String, address: String) async -> PoolLive? {
         guard let pool = PoolKind(rawValue: kind),
-              let s = try? await pool.source.miner(address, scope: .live) else { return nil }
+              let s = try? await pool.miner(address, timeout: 15) else { return nil }
         return PoolLive(hashrate: s.liveRateText, hashrateRaw: s.liveRate,
                         online: s.onlineCount, total: s.workers.count)
     }

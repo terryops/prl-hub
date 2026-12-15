@@ -23,6 +23,10 @@ struct PRLMonitorView: View {
     // 参数（测算输入）不再占一个胶囊：改从导航栏右上角以 sheet 弹出。胶囊条因此
     // 从 5 → 4（长翻译不再挤），参数仍归挖矿 tab、与仪表盘相邻——调完一关即见卡片变化。
     @State private var showingParams = false
+    // 矿池页嵌入 WebView：首次点开后常驻内存，切换分区不重载、保留滚动位置与详情页。
+    @State private var poolsMounted = false
+    @State private var poolsRefreshNonce = 0
+    @State private var poolsPopNonce = 0
 
     enum Section: String, CaseIterable, Identifiable {
         case dashboard = "概览", pools = "矿池", devices = "我的设备", catalog = "显卡对比"
@@ -37,17 +41,40 @@ struct PRLMonitorView: View {
                 // ("Perangkat" / "Parameter" / "Сравнение") edge-to-edge and
                 // segmented text can't shrink. Pills size to their content and
                 // scroll, so every language reads cleanly.
-                SectionTabBar(section: $section)
+                SectionTabBar(section: $section) { tapped in
+                    if tapped == .pools { poolsPopNonce += 1 }
+                }
 
                 Divider()
 
-                switch section {
-                case .dashboard:
-                    DashboardSection(store: store) { withAnimation(.snappy) { section = .devices } }
-                case .pools:     PoolsOverviewSection()
-                case .devices:   DevicesSection(store: store)
-                case .catalog:   CatalogSection(store: store)
+                ZStack {
+                    if poolsMounted {
+                        EmbeddedPoolsSection(
+                            refreshNonce: poolsRefreshNonce,
+                            popToRootNonce: poolsPopNonce,
+                            onUseFee: { fraction in
+                                if let fraction {
+                                    store.cfg.poolFee = min(max(fraction, 0), 1)
+                                    store.savePrefs()
+                                }
+                                withAnimation(.snappy) { section = .dashboard }
+                            }
+                        )
+                        .opacity(section == .pools ? 1 : 0)
+                        .allowsHitTesting(section == .pools)
+                        .accessibilityHidden(section != .pools)
+                    }
+
+                    switch section {
+                    case .dashboard:
+                        DashboardSection(store: store) { withAnimation(.snappy) { section = .devices } }
+                    case .pools:
+                        EmptyView()
+                    case .devices:   DevicesSection(store: store)
+                    case .catalog:   CatalogSection(store: store)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .pearlScreenBackground()
             .navigationTitle(Loc("PRL 挖矿监控"))
@@ -68,6 +95,17 @@ struct PRLMonitorView: View {
                     PearlInfoTip(Loc("Pearl Hub 本身不挖矿，仅读取矿池公开数据。"))
                 }
                 .noGlassBackground()
+                #endif
+                #if os(macOS)
+                if section == .pools {
+                    ToolbarItem(placement: .automatic) {
+                        Button { poolsRefreshNonce += 1 } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .accessibilityLabel(Loc("刷新矿池数据"))
+                    }
+                    .noGlassBackground()
+                }
                 #endif
                 // 参数入口。用 slider.horizontal.3 而非齿轮：内容就是一组滑块，
                 // 也避免与底部「设置」tab 的 gearshape 撞图标（两个齿轮会让人分不清）。
@@ -95,7 +133,16 @@ struct PRLMonitorView: View {
                 }
             }
         }
-        .onAppear { store.refresh(force: false); store.syncFx() }
+        .onAppear {
+            if section == .pools { poolsMounted = true }
+            store.refresh(force: false); store.syncFx()
+        }
+        .onChange(of: section) { _, new in
+            if new == .pools {
+                if poolsMounted { poolsRefreshNonce += 1 }
+                else { poolsMounted = true }
+            }
+        }
         // 「自动」: every 60s, but only while this tab is on screen (SwiftUI cancels the task
         // when it disappears) and the app is in the foreground — toggling either restarts it.
         .task(id: store.autoRefresh && scenePhase != .background) {
@@ -121,6 +168,7 @@ struct PRLMonitorView: View {
 /// selected pill. CJK labels are short enough to all fit without scrolling.
 private struct SectionTabBar: View {
     @Binding var section: PRLMonitorView.Section
+    var onReselect: (PRLMonitorView.Section) -> Void = { _ in }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -129,7 +177,8 @@ private struct SectionTabBar: View {
                     ForEach(PRLMonitorView.Section.allCases) { s in
                         let on = section == s
                         Button {
-                            withAnimation(.snappy) { section = s }
+                            if on { onReselect(s) }
+                            else { withAnimation(.snappy) { section = s } }
                         } label: {
                             Text(Loc(s.rawValue))
                                 .font(.subheadline.weight(on ? .semibold : .regular))

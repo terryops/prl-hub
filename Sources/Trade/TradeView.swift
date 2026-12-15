@@ -215,19 +215,7 @@ struct TradeView: View {
 
     // MARK: layout
 
-    private var exchangePicker: some View {
-        Picker(Loc("交易所"), selection: Binding(
-            get: { store.exchange },
-            set: { store.setExchange($0) }
-        )) {
-            ForEach(TradeExchange.allCases) { ex in
-                Text(verbatim: ex.displayName).tag(ex)
-            }
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .accessibilityIdentifier("trade-exchange-picker")
-    }
+    private var exchangePicker: some View { TradeExchangeSwitch(store: store) }
 
     @ViewBuilder private var content: some View {
         if !AppFeatures.tradeAccount {
@@ -528,6 +516,102 @@ struct TradeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+}
+
+extension SafeTradeStore {
+    /// The last price of `ex` — the active exchange's is the one the market card shows.
+    func lastPrice(_ ex: TradeExchange) -> Double? {
+        (ex == exchange ? ticker : quotes[ex])?.last.flatMap(Double.init)
+    }
+
+    /// How far `ex` trades from the active exchange, in percent of the active price.
+    func priceGap(_ ex: TradeExchange) -> Double? {
+        guard ex != exchange else { return nil }
+        return Self.gapPercent(lastPrice(ex), from: lastPrice(exchange))
+    }
+
+    nonisolated static func gapPercent(_ price: Double?, from base: Double?) -> Double? {
+        guard let price, let base, base > 0, price > 0 else { return nil }
+        return (price - base) / base * 100
+    }
+}
+
+/// The exchange switch, each side with its exchange's last price: SafeTrade and Gate
+/// often trade several percent apart, so the other price — and how far it is from the
+/// picked one — stays in view.
+struct TradeExchangeSwitch: View {
+    @ObservedObject var store: SafeTradeStore
+    @Namespace private var thumb
+    @Environment(\.colorScheme) private var scheme
+
+    /// Higher than the picked exchange in the chart's green, lower in its red; a gap
+    /// that rounds to 0.0% stays grey.
+    private func gapColor(_ gap: Double) -> Color {
+        abs(gap) < 0.05 ? .secondary : CandleChart.directionColor(up: gap > 0, scheme: scheme)
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(TradeExchange.allCases) { segment($0) }
+        }
+        .padding(2)
+        .background(Color.secondary.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: Pearl.Radius.xs, style: .continuous))
+        .animation(.snappy(duration: 0.25), value: store.exchange)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Loc("交易所"))
+        .accessibilityIdentifier("trade-exchange-picker")
+    }
+
+    private func segment(_ ex: TradeExchange) -> some View {
+        let selected = ex == store.exchange
+        // The pair is quoted in USDT; written as dollars, as price apps do.
+        let price = store.lastPrice(ex).map { "$" + String(format: "%.4f", $0) }
+        let gap = store.priceGap(ex)
+        let gapWords = gap.map { g in
+            let pct = String(format: "%.1f%%", abs(g))
+            return g < 0 ? Loc("比 %@ 低 %@", store.exchange.displayName, pct)
+                         : Loc("比 %@ 高 %@", store.exchange.displayName, pct)
+        }
+        return Button { store.setExchange(ex) } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: ex.displayName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(selected ? .primary : .secondary)
+                HStack(alignment: .firstTextBaseline, spacing: Pearl.Space.xxs + 2) {
+                    Text(verbatim: price ?? "—")
+                        .font(.system(.callout, design: .rounded).weight(.semibold).monospacedDigit())
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .contentTransition(.numericText())
+                    if let gap {
+                        Text(verbatim: String(format: "%+.1f%%", gap))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(gapColor(gap))
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Pearl.Space.sm)
+            .padding(.vertical, Pearl.Space.xs - 2)
+            .background {
+                if selected {
+                    let shape = RoundedRectangle(cornerRadius: Pearl.Radius.xs - 2, style: .continuous)
+                    shape.fill(Pearl.surface)
+                        .overlay(shape.strokeBorder(Pearl.surfaceEdge, lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
+                        .matchedGeometryEffect(id: "thumb", in: thumb)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(gapWords ?? "")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([ex.displayName, price, gapWords].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("trade-exchange-\(ex.rawValue)")
+    }
 }
 
 /// Small coin mark shown before a balance label: USDT as a Tether-green disc

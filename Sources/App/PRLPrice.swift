@@ -4,12 +4,9 @@ import Combine
 // ============================================================
 // $PRL spot price (USD)
 // ------------------------------------------------------------
-// "如果有 SafeTrade 就用它，否则用其他公开 API。"
-// Primary source is SafeTrade's PUBLIC PEARL/USDT ticker — no API
-// keys required, it's the real market price. When SafeTrade can't
-// be reached we fall back to WhatToMine's PRL exchange_rate × the
-// live BTC/USD price (CoinGecko) — the same derivation the mining
-// monitor uses (see fetchLive in PRLStore). The last good value is
+// Our server's quote first (the value the price alerts and the Lock
+// Screen use), then SafeTrade's PUBLIC PEARL/USDT ticker — no API
+// keys required, it's the real market price. The last good value is
 // cached to disk so the wallet shows a fiat estimate instantly on
 // launch, then refreshes in the background. Pair with
 // CurrencyManager to also render the user's secondary currency.
@@ -59,8 +56,8 @@ final class PRLPriceManager: ObservableObject {
     }
 
     /// Pull a fresh price: the price-alert worker's first — the same value it pushes to
-    /// the 锁屏盯盘 Live Activity and the widgets fetch — then SafeTrade's public ticker,
-    /// then WhatToMine×BTC. (The Trade tab's live 5 s ticker comes in via adopt().)
+    /// the 锁屏盯盘 Live Activity and the widgets fetch — then SafeTrade's public ticker.
+    /// (The Trade tab's live 5 s ticker comes in via adopt().)
     func refresh() async {
         guard !inFlight else { return }
         inFlight = true
@@ -73,15 +70,6 @@ final class PRLPriceManager: ObservableObject {
         }
         var price = quote.flatMap { $0.isFresh ? $0.usd : nil }
         if price == nil { price = await fetchPRLUsdSafeTrade() }
-        if price == nil {
-            // Fallback: WhatToMine's PRL→BTC exchange_rate × live BTC/USD.
-            if let d = await httpGET("https://whattomine.com/coins/469.json"),
-               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-               let xr = num(o["exchange_rate"]), let btc = await fetchBTC() {
-                let p = xr * btc
-                if p > 0.00001 && p < 1e5 { price = p }
-            }
-        }
         guard let p = price else { return }
         adopt(p)
     }

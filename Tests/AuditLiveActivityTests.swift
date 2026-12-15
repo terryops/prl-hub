@@ -7,6 +7,9 @@ import Testing
 // prl-hub-android): activity sessions and the worker registration, with a fake
 // ActivityKit, a fake worker and a throwaway UserDefaults suite. Nothing here touches
 // the network, the real activity or the app's own defaults.
+// Since 2.1.17 also the iOS 18 broadcast path (docs/live-activity-broadcast-plan.md, Task 3):
+// a broadcast channel first, the activity's own token as the fallback, the quiet 4 h refresh
+// in the foreground and 停止's ordered withdrawal (FakeSubWorker = /v1/live-sub).
 
 private typealias State = PriceActivityAttributes.ContentState
 
@@ -53,6 +56,60 @@ private final class FakeWorker {
     func count(_ key: String) -> Int { log.filter { $0 == key }.count }
 }
 
+/// The worker's `live_subs` row for this install (PUT / DELETE /v1/live-sub/<install id>).
+@MainActor
+private final class FakeSubWorker {
+    /// The worker would renew (push-to-start) and broadcast for the install.
+    var subscribed = false
+    /// "PUT" / "DELETE", in the order they were sent.
+    private(set) var log: [String] = []
+    /// Every PUT's JSON body, in order.
+    private(set) var bodies: [[String: Any]] = []
+    private(set) var paths: Set<String> = []
+    /// A request held on the wire until its gate opens (first one per method only).
+    var holds: [String: Gate] = [:]
+    /// Methods that answer 500.
+    var failing: Set<String> = []
+    /// No answer at all (offline).
+    var offline = false
+    /// What a PUT answers.
+    var status = 200
+    var mode = "broadcast"
+    var channel: String? = "CH3"
+    var bucketHour = 500_000   // 1_800_000_000 = the harness's clock, on the hour
+
+    func handle(_ req: URLRequest) async -> (status: Int, body: Data)? {
+        let method = req.httpMethod ?? ""
+        log.append(method)
+        paths.insert(req.url?.path ?? "")
+        if method == "PUT", let data = req.httpBody,
+           let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            bodies.append(body)
+        }
+        if let gate = holds.removeValue(forKey: method) { await gate.wait() }
+        if offline { return nil }
+        if failing.contains(method) { return (500, Data()) }
+        if method == "DELETE" {
+            subscribed = false
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+        guard status == 200 else { return (status, Data(#"{"error":"no"}"#.utf8)) }
+        subscribed = true
+        let reply: [String: Any] = mode == "token"
+            ? ["ok": true, "mode": "token", "channel_id": NSNull()]
+            : ["ok": true, "mode": "broadcast", "channel_id": channel ?? NSNull(), "bucket_hour": bucketHour]
+        return (200, try! JSONSerialization.data(withJSONObject: reply))
+    }
+
+    func count(_ method: String) -> Int { log.filter { $0 == method }.count }
+}
+
+/// What happened to the activities, in order ("request A1 channel:CH3", "end A1").
+@MainActor
+private final class Journal {
+    var entries: [String] = []
+}
+
 @MainActor
 private final class FakeActivity: PriceActivityHandle {
     let id: String
@@ -62,6 +119,7 @@ private final class FakeActivity: PriceActivityHandle {
     private(set) var ended = false
     /// Holds end() after iOS has reported the activity gone (as the state stream can).
     var endGate: Gate?
+    var journal: Journal?
     private var onToken: (@MainActor @Sendable (String) -> Void)?
     private var onGone: (@MainActor @Sendable () -> Void)?
 
@@ -81,6 +139,7 @@ private final class FakeActivity: PriceActivityHandle {
 
     func end() async {
         ended = true
+        journal?.entries.append("end \(id)")
         onGone?()
         if let endGate { await endGate.wait() }
     }
@@ -110,7 +169,17 @@ private final class Harness {
     let suite = "audit-live-\(UUID().uuidString)"
     let defaults: UserDefaults
     let worker = FakeWorker()
+    let sub = FakeSubWorker()
+    let journal = Journal()
     var pro = true
+    /// iOS 18+ (broadcast channels); off: iOS 17, the token path only.
+    var channels = false
+    /// iOS refuses `.channel` requests.
+    var refuseChannel = false
+    /// The modes activities were requested with, in order.
+    private(set) var modes: [LivePushMode] = []
+    /// Ended activities still on screen.
+    var endedOnScreen: [FakeActivity] = []
     var readingGate: Gate?
     private(set) var readings = 0
     private(set) var requested: [FakeActivity] = []
@@ -118,6 +187,7 @@ private final class Harness {
     private(set) var sleeps: [Duration] = []
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     private(set) var registrar: LiveRegistrar?
+    private(set) var subscription: LiveSubscription?
 
     init() { defaults = UserDefaults(suiteName: suite)! }
 
@@ -145,18 +215,34 @@ private final class Harness {
             if let gate = self.readingGate { await gate.wait() }
             return State(usd: 0.5, change1h: 1, change24h: 2, at: self.now.timeIntervalSince1970)
         }
-        deps.request = { [unowned self] _, state in
+        deps.request = { [unowned self] _, state, mode in
+            if case .channel = mode, self.refuseChannel { throw CocoaError(.featureUnsupported) }
             let a = FakeActivity(id: "A\(self.requested.count + 1)", state: state)
+            a.journal = self.journal
             self.requested.append(a)
+            self.modes.append(mode)
+            self.journal.entries.append("request \(a.id) \(mode == .token ? "token" : "channel:\(mode.stored)")")
             return a
         }
         deps.alive = { [unowned self] in self.alive }
+        deps.ended = { [unowned self] in self.endedOnScreen }
+        deps.channels = { [unowned self] in self.channels }
+        deps.now = { [unowned self] in self.now }
         deps.registrar = { [unowned self] in self.makeRegistrar($0) }
+        deps.subscription = { [unowned self] d in
+            let sub = self.sub
+            let s = LiveSubscription(defaults: d, send: { await sub.handle($0) }, proJWS: { "jws" })
+            self.subscription = s
+            return s
+        }
         deps.followsApp = false
         return PriceLiveActivity(deps)
     }
 
-    func settle() async { await registrar?.settle() }
+    func settle() async {
+        await registrar?.settle()
+        await subscription?.settle()
+    }
 
     /// Let queued main-actor work run until `condition` holds (or give up).
     func until(_ condition: () -> Bool) async {
@@ -429,6 +515,224 @@ struct AuditLiveActivityTests {
         #expect(!live.running)
         #expect(h.worker.rows.isEmpty)
         #expect(h.defaults.string(forKey: "live.activityID") == nil)
+    }
+
+    // MARK: broadcast channels (iOS 18+, 2.1.17)
+
+    /// iOS 18 with channels on the worker: the install is registered first (push-to-start token,
+    /// texts, style, Pro) and the activity listens on the channel the worker named — no
+    /// per-activity token registration at all.
+    @Test func channelIsChosenFirst() async throws {
+        let h = Harness(); defer { h.cleanup() }
+        h.channels = true
+        h.now = Date(timeIntervalSince1970: 1_800_000_000 + 1500)
+        h.defaults.set("ab12", forKey: LiveSubscription.ptsKey)
+        let live = h.live()
+        await live.start()
+        await h.settle()
+        #expect(live.running)
+        #expect(h.modes == [.channel("CH3")])
+        #expect(h.sub.log == ["PUT"])
+        let body = try #require(h.sub.bodies.first)
+        #expect(body["want_live"] as? Bool == true)
+        #expect(body["start"] as? Bool == true)
+        #expect(body["pts_token"] as? String == "ab12")
+        #expect(body["pro_jws"] as? String == "jws")
+        #expect(body["style"] as? String == "full")
+        for key in ["title", "label_1h", "label_24h", "env", "topic"] { #expect(body[key] is String) }
+        let id = try #require(h.defaults.string(forKey: LiveSubscription.installKey))
+        #expect(UUID(uuidString: id) != nil && id == id.lowercased())
+        #expect(h.sub.paths == ["/v1/live-sub/\(id)"])
+        // Renewals go by the bucket's hour, not the tap.
+        #expect(h.defaults.double(forKey: "live.startedAt") == 1_800_000_000)
+        #expect(h.defaults.string(forKey: PriceLiveActivity.modeKey) == "CH3")
+        #expect(h.worker.log.isEmpty)
+        // The same install id after a relaunch.
+        _ = h.live()
+        #expect(h.subscription?.installID == id)
+    }
+
+    /// The activity's own token whenever there's no channel to listen on: iOS 17, the worker
+    /// without channels, a purchase it can't check, offline, or iOS refusing the channel
+    /// (then the subscription is withdrawn: no renewals for a token activity).
+    @Test func tokenIsTheFallback() async throws {
+        func run(_ setup: (Harness) -> Void) async -> (Harness, PriceLiveActivity) {
+            let h = Harness()
+            h.channels = true
+            setup(h)
+            let live = h.live()
+            await live.start()
+            if let a = h.requested.last { a.issue("aa01") }
+            await h.settle()
+            return (h, live)
+        }
+        let setups: [(Harness) -> Void] = [
+            { $0.channels = false },      // iOS 17
+            { $0.sub.mode = "token" },    // no channels on the worker
+            { $0.sub.status = 403 },      // not Pro as far as the worker can check
+            { $0.sub.offline = true },
+        ]
+        for setup in setups {
+            let (h, live) = await run(setup)
+            #expect(live.running)
+            #expect(h.modes == [.token])
+            #expect(h.worker.rows == ["aa01"])
+            #expect(h.defaults.string(forKey: PriceLiveActivity.modeKey) == "")
+            h.cleanup()
+        }
+        let (h, live) = await run { $0.refuseChannel = true }
+        defer { h.cleanup() }
+        #expect(live.running)
+        #expect(h.modes == [.token])
+        #expect(h.worker.rows == ["aa01"])
+        #expect(h.sub.log == ["PUT", "DELETE"])
+        #expect(!h.sub.subscribed)
+        // iOS 17 never talks to /v1/live-sub, 停止 included.
+        let old = Harness(); defer { old.cleanup() }
+        let l17 = old.live()
+        await l17.start()
+        await l17.stop()
+        await old.settle()
+        #expect(old.sub.log.isEmpty)
+    }
+
+    /// Back in the foreground after 4 h, the activity is replaced quietly: the new one goes up
+    /// first, then the old one is ended — never a gap. Under 4 h nothing happens.
+    @Test func foregroundAfterFourHoursRefreshesQuietly() async throws {
+        for channels in [false, true] {
+            let h = Harness(); defer { h.cleanup() }
+            h.channels = channels
+            let live = h.live()
+            await live.start()
+            let a = try #require(h.requested.first)
+            if !channels { a.issue("aa01") }
+            h.alive = [a]
+            await h.settle()
+            h.now = h.now.addingTimeInterval(4 * 3600 - 60)
+            await live.foreground().value
+            #expect(h.requested.count == 1)
+
+            h.now = h.now.addingTimeInterval(60)
+            h.sub.bucketHour = 500_004
+            await live.foreground().value
+            try #require(h.requested.count == 2)
+            let b = h.requested[1]
+            h.alive = [b]
+            // The new one is up before the old one goes: never a gap.
+            let requestedAt = try #require(h.journal.entries.firstIndex(of: "request A2 \(channels ? "channel:CH3" : "token")"))
+            let endedAt = try #require(h.journal.entries.firstIndex(of: "end A1"))
+            #expect(requestedAt < endedAt)
+            #expect(live.running)
+            #expect(!b.ended)
+            #expect(live.error == nil)
+            #expect(h.defaults.string(forKey: "live.activityID") == "A2")
+            #expect(h.defaults.double(forKey: "live.startedAt") == h.now.timeIntervalSince1970)
+            if channels {
+                #expect(h.sub.count("PUT") == 2)
+                #expect(h.sub.bodies.last?["start"] as? Bool == true)
+                #expect(h.worker.log.isEmpty)
+            } else {
+                b.issue("bb01")
+                await h.settle()
+                #expect(h.worker.rows == ["bb01"])
+                #expect(h.sub.log.isEmpty)
+            }
+            // Fresh again: no second refresh.
+            await live.foreground().value
+            #expect(h.requested.count == 2)
+        }
+    }
+
+    /// 停止 while a PUT is on the wire: the DELETE waits for it (the worker would otherwise
+    /// keep renewing), and one that fails is sent again on foreground and at relaunch.
+    @Test func stopWithdrawsInOrderAndRetries() async throws {
+        let h = Harness(); defer { h.cleanup() }
+        h.channels = true
+        let live = h.live()
+        await live.start()
+        #expect(h.sub.subscribed)
+        // iOS rotates the push-to-start token: a PUT, held on the wire.
+        let gate = Gate(); h.sub.holds["PUT"] = gate
+        live.pushToStartTokenChanged("cd34")
+        await h.until { h.sub.log.count == 2 }
+        await live.stop()
+        for _ in 0..<50 { await Task.yield() }
+        #expect(h.sub.log == ["PUT", "PUT"])
+        gate.release()
+        await h.settle()
+        #expect(h.sub.log == ["PUT", "PUT", "DELETE"])
+        #expect(h.sub.bodies.last?["pts_token"] as? String == "cd34")
+        #expect(!h.sub.subscribed)
+        #expect(!live.running)
+        #expect(h.requested.first?.ended == true)
+        #expect(!h.defaults.bool(forKey: PriceLiveActivity.enabledKey))
+
+        // A failed DELETE is kept: foreground and the next launch send it again.
+        await live.start()
+        h.sub.failing = ["DELETE"]
+        await live.stop()
+        await h.settle()
+        #expect(h.sub.subscribed)
+        #expect(h.defaults.bool(forKey: LiveSubscription.withdrawKey))
+        await live.foreground().value
+        await h.settle()
+        #expect(h.sub.count("DELETE") == 3)
+        h.sub.failing = []
+        let relaunched = h.live()
+        await h.settle()
+        #expect(h.sub.count("DELETE") == 4)
+        #expect(!h.sub.subscribed)
+        #expect(h.defaults.object(forKey: LiveSubscription.withdrawKey) == nil)
+        // Started again before an owed DELETE got through: the DELETE is moot, the row stays.
+        h.sub.failing = ["DELETE"]
+        await relaunched.start()
+        await relaunched.stop()
+        await h.settle()
+        h.sub.failing = []
+        await relaunched.start()
+        await h.settle()
+        #expect(relaunched.running)
+        #expect(h.sub.subscribed)
+        #expect(h.sub.log.last == "PUT")
+        #expect(h.defaults.object(forKey: LiveSubscription.withdrawKey) == nil)
+    }
+
+    /// The worker's push-to-start successor is taken over (the old activity ended, the
+    /// toggle stays on, its channel learned from the worker); after 停止 one still arriving is
+    /// taken down. Ended activities left on screen are cleared in the foreground.
+    @Test func successorsAreTakenOverOnlyWhileWanted() async throws {
+        let h = Harness(); defer { h.cleanup() }
+        h.channels = true
+        let live = h.live()
+        await live.start()
+        let a = try #require(h.requested.first)
+        let leftover = FakeActivity(id: "OLD")
+        h.endedOnScreen = [leftover]
+        // At rollover the worker moved the install to bucket +7 and started a successor.
+        h.sub.channel = "CH1"; h.sub.bucketHour = 500_007
+        h.now = h.now.addingTimeInterval(7 * 3600 + 50 * 60)
+        let s = FakeActivity(id: "S1")
+        h.alive = [a, s]
+        await live.foreground().value
+        #expect(live.running)
+        #expect(a.ended && !s.ended && leftover.ended)
+        #expect(h.defaults.string(forKey: "live.activityID") == "S1")
+        #expect(h.defaults.string(forKey: PriceLiveActivity.modeKey) == "CH1")
+        #expect(h.sub.bodies.last?["start"] as? Bool == false)
+        #expect(h.requested.count == 1)   // nothing requested: no refresh of the successor
+
+        // A relaunch keeps the successor, not the activity the app last requested.
+        h.alive = [s]
+        let relaunched = h.live()
+        #expect(relaunched.running)
+        await relaunched.stop()
+        #expect(s.ended)
+        // Stopped: a renewal already on its way is taken down, not shown.
+        let late = FakeActivity(id: "S2")
+        relaunched.arrived(late)
+        await h.until { late.ended }
+        #expect(late.ended)
+        #expect(!relaunched.running)
     }
 }
 #endif

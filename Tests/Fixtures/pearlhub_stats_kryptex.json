@@ -1,0 +1,27 @@
+{
+ "ok": true,
+ "pool": "Kryptex",
+ "ts": 1790475200,
+ "windows": [
+  "m30",
+  "h3",
+  "day"
+ ],
+ "rates": {},
+ "pending": 39.809957971072265,
+ "pendingKind": "pending",
+ "paid": 2903.8023297,
+ "workers": [
+  {
+   "name": "worker",
+   "online": true,
+   "last": 1790475084,
+   "rates": {
+    "m30": 6805439436915416,
+    "h3": 6539393458928159,
+    "day": 8277240815138024
+   }
+  }
+ ],
+ "partial": false
+}

@@ -332,7 +332,8 @@ final class PoolStore: ObservableObject {
     /// that isn't fresh for every watch doesn't mark the pool figures current.
     private func pushWidgetSnapshot(fresh: Set<UUID> = []) {
         WidgetBridge.updatePrice(prlUsd: prlUsd)
-        let enabled = watches.filter(\.isEnabled)
+        // A delisted pool's watch is read by nothing, so it has no figures to put on a widget.
+        let enabled = watches.filter { $0.isEnabled && !$0.pool.isDelisted }
         let pools = enabled.map { w -> WidgetPool in
             // The SAME live total the widget computes on its own refresh (PoolMinerStats.liveRate).
             let s = watchData[w.id]?.stats

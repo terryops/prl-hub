@@ -112,10 +112,13 @@ struct Device: Identifiable, Codable {
     /// Stable pool-sync identity. Lets a later sync refresh hashrate while keeping
     /// user-edited name/GPU/rent/hour fields on the same worker/address.
     var sourceKey: String? = nil
+    /// The user's own power draw for one unit of the device, W — a card for a hand-added
+    /// device (× count), the whole rig for a synced one. nil = the chip's rated draw.
+    var watts: Double? = nil
     var synced: Bool { customPearl != nil }
 }
 extension Device {   // 容错解码：旧存档缺字段时回退默认值
-    enum CodingKeys: String, CodingKey { case id, name, gpu, count, rented, hoursPerDay, customPearl, rentDaily, rentCurrency, rentFX, sourceKey }
+    enum CodingKeys: String, CodingKey { case id, name, gpu, count, rented, hoursPerDay, customPearl, rentDaily, rentCurrency, rentFX, sourceKey, watts }
     init(from dec: Decoder) throws {
         let c = try dec.container(keyedBy: CodingKeys.self)
         id          = (try? c.decode(UUID.self,   forKey: .id))          ?? UUID()
@@ -129,12 +132,105 @@ extension Device {   // 容错解码：旧存档缺字段时回退默认值
         rentCurrency = try? c.decode(String.self, forKey: .rentCurrency)
         rentFX = try? c.decode(Double.self, forKey: .rentFX)
         sourceKey   = try? c.decode(String.self, forKey: .sourceKey)
+        watts       = (try? c.decode(Double.self, forKey: .watts)).flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
     }
 }
+// MARK: - 分组（场地 / 机房）
+
+/// How a group's OWNED rigs pay for power. Rented rigs ignore it: their rent is all-in.
+enum GroupPower: String, Codable, CaseIterable, Identifiable {
+    case standard   // 参数 → 电价
+    case free       // power costs nothing (own solar, power included in the hosting fee…)
+    case perKWh     // the site's own price per kWh
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: return Loc("默认电价")
+        case .free:     return Loc("免电费")
+        case .perKWh:   return Loc("单独电价")
+        }
+    }
+}
+
+/// A site's fixed charge on top of (or instead of) power, e.g. a rack lease or a hosting fee.
+enum GroupFee: String, Codable, CaseIterable, Identifiable {
+    case none
+    case monthly    // one flat fee a month for the whole group
+    case perCard    // a fee per owned card per month
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .none:    return Loc("无")
+        case .monthly: return Loc("整组每月")
+        case .perCard: return Loc("每卡每月")
+        }
+    }
+    /// What follows the amount ("¥3000/月", "¥50/卡·月").
+    var unit: String {
+        switch self {
+        case .none:    return ""
+        case .monthly: return Loc("/月")
+        case .perCard: return Loc("/卡·月")
+        }
+    }
+}
+
+/// A set of devices that share a site — a data centre, a home, a rack — and with it how
+/// power is paid for, a hosting fee and, optionally, a cabinet power budget. A device is in
+/// at most one group; one in none uses the 参数 page's 电价, as every device did before.
+///
+/// Membership lives here, not on Device: the account sync rewrites prl.devices from rows
+/// that carry only the fields the server knows, which would wipe a group field on Device.
+struct DeviceGroup: Identifiable, Codable, Equatable {
+    var id = UUID()
+    var name: String
+    var power: GroupPower = .standard
+    /// Price per kWh (power == .perKWh), in `currency`.
+    var kwhPrice: Double = 0
+    var fee: GroupFee = .none
+    /// Fee per month (.monthly) or per card per month (.perCard), in `currency`.
+    var feeAmount: Double = 0
+    /// The currency both amounts were entered in (the local currency at the time).
+    var currency: String? = nil
+    /// 1 USD → `currency` when entered — the fallback when no live rate is known.
+    var fx: Double? = nil
+    /// This site's cabinet power budget (W); nil = none.
+    var budgetW: Double? = nil
+    var members: [UUID] = []
+
+    init(id: UUID = UUID(), name: String, power: GroupPower = .standard, kwhPrice: Double = 0,
+         fee: GroupFee = .none, feeAmount: Double = 0, currency: String? = nil, fx: Double? = nil,
+         budgetW: Double? = nil, members: [UUID] = []) {
+        self.id = id; self.name = name; self.power = power; self.kwhPrice = kwhPrice
+        self.fee = fee; self.feeAmount = feeAmount; self.currency = currency; self.fx = fx
+        self.budgetW = budgetW; self.members = members
+    }
+}
+extension DeviceGroup {   // 容错解码：未来新增的计价方式 / 缺字段回退默认，不丢整组
+    enum CodingKeys: String, CodingKey { case id, name, power, kwhPrice, fee, feeAmount, currency, fx, budgetW, members }
+    init(from dec: Decoder) throws {
+        let c = try dec.container(keyedBy: CodingKeys.self)
+        id        = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        name      = (try? c.decode(String.self, forKey: .name)) ?? ""
+        power     = (try? c.decode(GroupPower.self, forKey: .power)) ?? .standard
+        kwhPrice  = max(0, (try? c.decode(Double.self, forKey: .kwhPrice)) ?? 0)
+        fee       = (try? c.decode(GroupFee.self, forKey: .fee)) ?? .none
+        feeAmount = max(0, (try? c.decode(Double.self, forKey: .feeAmount)) ?? 0)
+        currency  = try? c.decode(String.self, forKey: .currency)
+        fx        = (try? c.decode(Double.self, forKey: .fx)).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        budgetW   = (try? c.decode(Double.self, forKey: .budgetW)).flatMap { $0 > 0 && $0.isFinite ? $0 : nil }
+        members   = (try? c.decode([UUID].self, forKey: .members)) ?? []
+    }
+}
+
 struct Fleet {
-    var cards = 0, ownCards = 0, rentedCards = 0
+    var cards = 0, ownCards = 0, rentedCards = 0, devices = 0
     var pearl = 0.0, prlDay = 0.0, revDay = 0.0, powerDay = 0.0, rentDay = 0.0, netDay = 0.0, watts = 0.0
+    /// Hosting fees (USD/day): groups' per-card fees and flat monthly fees.
+    var hostingDay = 0.0
     var cost = 0.0   // 自有卡硬件成本(USD)；租用卡不计
+    /// Everything the fleet pays a day (USD).
+    var costDay: Double { powerDay + rentDay + hostingDay }
 }
 
 enum SortKey: String, CaseIterable, Identifiable {

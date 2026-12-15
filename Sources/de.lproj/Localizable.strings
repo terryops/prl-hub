@@ -412,11 +412,9 @@
 "限价" = "Limit";
 "隐藏" = "Ausblenden";
 "难度恒定 · 线性外推" = "Konstante Difficulty · lineare Extrapolation";
-"难度推导算力" = "Hashrate aus Difficulty";
 "难度月增 %@%% → 出币逐日衰减" = "Difficulty +%@%%/Monat → Tagesertrag sinkt";
 "难度月增长 %" = "Difficulty-Anstieg/Monat %";
 "难度月增长 = 预计全网算力每月涨幅；出币 ∝ 1/全网算力，按日衰减，用于回本天数与 30/90 天预测。0 = 难度恒定。" = "Difficulty-Anstieg pro Monat = erwarteter monatlicher Anstieg der Netzwerk-Hashrate; Ertrag ∝ 1/Netzwerk-Hashrate, sinkt täglich. Wird für die Amortisationsdauer (Tage) und die 30/90-Tage-Prognosen verwendet. 0 = konstante Difficulty.";
-"难度校正算力⚠" = "Hashrate per Difficulty korrigiert⚠";
 "难度衰减后" = "Nach Difficulty-Abschlag";
 "难度趋势 / 扩容推演" = "Difficulty-Trend / Ausbau-Prognose";
 "难度趋势预测" = "Difficulty-Trendprognose";
@@ -503,7 +501,6 @@
 "暂无难度趋势数据" = "Noch kein Difficulty-Trend";
 "联网后显示难度趋势" = "Difficulty-Trend erscheint, sobald online";
 "算力占比" = "Hashrate-Anteil";
-"其他/独立" = "Andere / Solo";
 "删除" = "Löschen";
 "删除联系人" = "Kontakt löschen";
 "%@ 位联系人 · 转账时一键选择" = "%@ Kontakte · beim Senden mit einem Tipp wählen";
@@ -592,13 +589,7 @@
 "「~」= 样本区块太少（<20），该数字运气成分大，仅供参考。" = "„~“ = weniger als 20 Blöcke in der Stichprobe – überwiegend Glück, nur als Richtwert zu verstehen.";
 "SOLO 池为「彩票式」收益，不参与最高收益的比较。" = "SOLO-Pools zahlen wie eine Lotterie aus und erhalten daher nie die Auszeichnung „höchster Ertrag“.";
 "PPS 池按份额固定结算，收益/PH·天 = 全网期望值（与该池运气无关）×（1 − 真实费用；尚未测出时用手续费），不参与最高收益的比较。" = "PPS-Pools zahlen einen festen Satz pro Share. PRL/PH·Tag ist bei ihnen daher der erwartete Ertrag des Netzwerks (ihr eigenes Glück kommt bei dir nicht an) × (1 − reale Kosten, bis sie gemessen sind die Gebühr), und sie erhalten nicht die Auszeichnung „höchster Ertrag“.";
-"数据来源：miningpoolstats.stream" = "Quelle: miningpoolstats.stream";
 "出块为最近 24 小时链上实测（按 coinbase 归属统计），算力取自各矿池自身 API。" = "Blöcke werden on-chain über die letzten 24h gezählt (Zuordnung per Coinbase); die Hashrate stammt aus der API des jeweiligen Pools.";
-"HeroMiners 的算力数据源未收录，改取矿池自身 API。" = "Die Quelle führt keine Hashrate für HeroMiners; sie wird daher aus der API des Pools gelesen.";
-"Kryptex 的费率与结算方式取自矿池自身 API（数据源记录有误）。" = "Gebühr und Payout-Modell von Kryptex stammen aus der API des Pools (in der Quelle sind sie falsch).";
-"HeroMiners 的费率与结算方式取自矿池自身 API（数据源记录有误）。" = "Gebühr und Payout-Modell von HeroMiners stammen aus der API des Pools (in der Quelle sind sie falsch).";
-"数据来源：lordofpearls.xyz" = "Quelle: lordofpearls.xyz";
-"F2Pool 数据源未收录，该行取自 miningpoolstats（出块按其最近 1000 个区块口径）。" = "Die Quelle führt F2Pool nicht; diese Zeile stammt von miningpoolstats (Blöcke über die letzten 1000 Blöcke jener Quelle gemessen).";
 "行情数据源无响应" = "Marktdatenquelle antwortet nicht";
 "暂停监控" = "Monitor pausieren";
 "恢复监控" = "Monitor fortsetzen";
@@ -1106,7 +1097,7 @@
 
 // Pool income comparison
 "真实费用" = "Reale Kosten";
-"真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池（如 PearlHash）显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块；否则显示「—」。" = "Reale Kosten = (1 − Ertrag nach Poolgebühr ÷ theoretischer Ertrag) × 100%; negative Werte bedeuten mehr Ertrag als theoretisch erwartet. PPS, PPS+ und FPPS verwenden Messungen abgerechneter Erträge mit festem Zeitraum. PPLNS und PROP werden aus den gefundenen Blöcken des Pools und der veröffentlichten Poolgebühr im Beobachtungszeitraum geschätzt, ohne das Glück beim Finden von Blöcken: Der vom Pool veröffentlichte Effort jedes Blocks zeigt, wie viel Arbeit seine Blöcke gekostet haben, sodass nur die Gebühr und die Arbeit bleiben, die der Pool verliert. Pools, die keinen Effort pro Block veröffentlichen (etwa PearlHash), fehlende Daten und andere Verfahren zeigen „—“. Software- und Transfergebühren sind ausgeschlossen. PF zeigt PPS und PPLNS getrennt. PPLNS und PROP benötigen Daten aus mindestens 5 der letzten 7 Tage, den vom Pool selbst veröffentlichten Effort jedes Blocks in dieser Zeit und genug Pool-Hashrate, um mindestens 100 Blöcke zu erwarten; andernfalls wird „—“ angezeigt.";
+"真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块（Jetski、Pearlhash.io 7 天不够时往前放宽，最多 30 天）；否则显示「—」。" = "Reale Kosten = (1 − Ertrag nach Poolgebühr ÷ theoretischer Ertrag) × 100%; negative Werte bedeuten mehr Ertrag als theoretisch erwartet. PPS, PPS+ und FPPS verwenden Messungen abgerechneter Erträge mit festem Zeitraum. PPLNS und PROP werden aus den gefundenen Blöcken des Pools und der veröffentlichten Poolgebühr im Beobachtungszeitraum geschätzt, ohne das Glück beim Finden von Blöcken: Der vom Pool veröffentlichte Effort jedes Blocks zeigt, wie viel Arbeit seine Blöcke gekostet haben, sodass nur die Gebühr und die Arbeit bleiben, die der Pool verliert. Pools, die keinen Effort pro Block veröffentlichen, fehlende Daten und andere Verfahren zeigen „—“. Software- und Transfergebühren sind ausgeschlossen. PF zeigt PPS und PPLNS getrennt. PPLNS und PROP benötigen Daten aus mindestens 5 der letzten 7 Tage, den vom Pool selbst veröffentlichten Effort jedes Blocks in dieser Zeit und genug Pool-Hashrate, um mindestens 100 Blöcke zu erwarten (bei Jetski und Pearlhash.io reicht der Zeitraum bis zu 30 Tage zurück, wenn 7 Tage nicht genügen); andernfalls wird „—“ angezeigt.";
 "真实费用取自有日期的结算样本；「≈」表示网络历史插值估算，含统计误差，不等同于矿池额外抽水。" = "Reale Kosten stammen aus datierten Abrechnungsstichproben. „≈“ bedeutet interpolierte Netzwerkhistorie; das Ergebnis enthält Messfehler und belegt keine zusätzliche Poolprovision.";
 
 "数据说明" = "Datenhinweise";
@@ -1146,7 +1137,7 @@
 "%1$@/%2$@ 块" = "%1$@/%2$@ Blöcke";
 "其他" = "Sonstiges";
 "%@ · 已扣除出块运气" = "%@ · ohne Glück beim Finden von Blöcken";
-"孤块：近 7 天该池找到、但没被链收录的块，没有奖励。" = "Orphan-Blöcke: Blöcke, die der Pool in den letzten 7 Tagen gefunden hat, die die Chain aber nicht behalten hat; sie bringen nichts.";
+"孤块：统计期内该池找到、但没被链收录的块，没有奖励。" = "Orphan-Blöcke: Blöcke, die der Pool in diesem Zeitraum gefunden hat, die die Chain aber nicht behalten hat; sie bringen nichts.";
 "其他：矿池损耗的算力和统计误差。" = "Sonstiges: die Arbeit, die der Pool verliert, und Messfehler.";
 
 "左右滑动查看完整对比" = "Seitlich wischen, um alle Spalten zu vergleichen";
@@ -1190,8 +1181,8 @@
 "App 直接连接的第三方服务" = "Dienste, die die App direkt kontaktiert";
 "blockbook.pearlresearch.ai。查余额和记录时发送钱包的扩展公钥（xpub，可据此推出这个钱包的全部地址）；转账时广播本机签好的交易。" = "blockbook.pearlresearch.ai. Für Guthaben und Verlauf sendet die App den erweiterten öffentlichen Schlüssel der Wallet (xpub, aus dem sich alle Adressen der Wallet ableiten lassen); beim Senden überträgt sie die auf diesem Gerät signierte Transaktion.";
 "Pearl 区块浏览器" = "Pearl-Block-Explorer";
-"添加矿池监控后，App 把收益地址（F2Pool 为只读页链接）发给对应矿池。" = "Für jeden hinzugefügten Pool-Monitor sendet die App dessen Auszahlungsadresse (bei F2Pool den Link zur Nur-Lese-Seite) an diesen Pool.";
-"矿池公开接口" = "Mining-Pool-APIs";
+"刷新矿池监控时，App 把矿池和收益地址（F2Pool 为只读页链接和账户名）发给我们的服务器，由服务器向矿池查询。服务器只缓存查询结果 5 分钟，不保存地址。" = "Für Pool-Monitore sendet die App den Pool und die Auszahlungsadresse (bei F2Pool den Link zur Nur-Lese-Seite und den Kontonamen) an unseren Server, der den Pool abfragt. Der Server hält jedes Ergebnis 5 Minuten im Cache und speichert keine Adressen.";
+"矿池监控" = "Pool-Monitore";
 "SafeTrade、CoinGecko、WhatToMine、MiningPoolStats、open.er-api.com 等公开数据源，请求不带地址。" = "Öffentliche Quellen wie SafeTrade, CoinGecko, WhatToMine, MiningPoolStats und open.er-api.com. Diese Anfragen enthalten keine Adresse.";
 "行情与汇率" = "Kurse und Wechselkurse";
 "存在你设备上的数据" = "Auf deinen Geräten gespeichert";
@@ -1378,6 +1369,7 @@
 
 /* Pools: why a PPLNS / PROP Real Cost is "—" (too few blocks), in the ⓘ beside it */
 "%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。满 %3$@ 块才显示真实费用。" = "Die Hashrate von %1$@ der letzten 7 Tage reicht nur für etwa %2$@ Blöcke – zu wenige, um das Glück beim Finden von Blöcken herauszurechnen. Reale Kosten erscheinen ab %3$@ Blöcken.";
+"%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。统计期会往前放宽，最多 30 天，满 %3$@ 块就显示真实费用。" = "Die Hashrate von %1$@ der letzten 7 Tage reicht nur für etwa %2$@ Blöcke – zu wenige, um das Glück beim Finden von Blöcken herauszurechnen. Der Zeitraum reicht bis zu 30 Tage zurück; reale Kosten erscheinen, sobald er %3$@ Blöcke erreicht.";
 
 /* Rolling share-work output estimates. */
 "%@ 天统计估计" = "Statistische Schätzung über %@ Tage";
@@ -1387,7 +1379,7 @@
 "尚未确认长期折损；观测产出仍包含出块运气的影响。" = "Ein dauerhafter Ertragsverlust ist nicht nachgewiesen; der beobachtete Ertrag enthält weiterhin Blockglück.";
 "以矿池记录的已接受 share 工作量为基准，手续费 %@ 与孤块损失各计一次。区间不包含算力上报和矿池计数误差。" = "Grundlage ist die vom Pool erfasste Share-Arbeit. Gebühr %@ und Verluste verwaister Blöcke werden je einmal berücksichtigt. Telemetrie- und Pool-Meldefehler sind nicht im Intervall enthalten.";
 "暂无可用的滚动估计；需要至少五个完整 UTC 日、100 个块及其工作量记录。" = "Keine aktuelle gleitende Schätzung. Erforderlich sind mindestens fünf vollständige UTC-Tage und 100 Blöcke mit Arbeitsdaten der Runden.";
-"HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块。" = "HeroMiners und PearlHash nutzen bis zu 30 vollständige UTC-Tage, mindestens fünf Tage und 100 Blöcke; das Intervall enthält Blockglück. Andere PPLNS/PROP-Schätzungen benötigen fünf beobachtete Tage der letzten sieben, Block-Effort und mindestens 100 erwartete Blöcke.";
+"HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块（Jetski、Pearlhash.io 七天不够时往前放宽，最多 30 天）。" = "HeroMiners nutzt bis zu 30 vollständige UTC-Tage, mindestens fünf Tage und 100 Blöcke; das Intervall enthält Blockglück. Andere PPLNS/PROP-Schätzungen benötigen fünf beobachtete Tage der letzten sieben, Block-Effort und mindestens 100 erwartete Blöcke (Jetski und Pearlhash.io: bis zu 30 Tage, wenn sieben nicht genügen).";
 
 "Real Cost 以矿工实报工作量为基准，包含矿工费、工作量认可损失与结算扣减，不计入出块运气。" = "Real Cost basiert auf der vom Miner gemeldeten Arbeit und umfasst Miner-Gebühren, nicht anerkannte Arbeit und Abrechnungsabzüge, ohne Blockglück.";
 
@@ -1457,7 +1449,7 @@
 "回到「设置 → 交易」，在 Gate 区域粘贴 API Key 和 Secret 并保存，App 会马上验证权限与白名单状态。" = "Kehre zu „Einstellungen → Handel“ zurück, füge API Key und Secret im Bereich Gate ein und speichere – die App prüft Berechtigungen und IP-Whitelist sofort.";
 "SafeTrade 与 Gate API 密钥" = "SafeTrade- & Gate-API-Schlüssel";
 "只存在你的钥匙串里（开着 iCloud 钥匙串时由 Apple 端到端加密同步）；交易请求由 App 签名后直接发往 safetrade.com 或 api.gateio.ws。" = "Nur in deinem Schlüsselbund gespeichert (bei aktiviertem iCloud-Schlüsselbund von Apple Ende-zu-Ende-verschlüsselt synchronisiert); Handelsanfragen werden auf dem Gerät signiert und direkt an safetrade.com oder api.gateio.ws gesendet.";
-"SafeTrade、Gate、CoinGecko、WhatToMine、MiningPoolStats、open.er-api.com 等公开数据源，请求不带地址。" = "Öffentliche Datenquellen wie SafeTrade, Gate, CoinGecko, WhatToMine, MiningPoolStats und open.er-api.com; Anfragen enthalten keine Adressen.";
+"SafeTrade、Gate、CoinGecko、open.er-api.com 等公开数据源，请求不带地址。" = "Öffentliche Datenquellen wie SafeTrade, Gate, CoinGecko und open.er-api.com; Anfragen enthalten keine Adressen.";
 "回到「设置 → 交易」，粘贴 API Key 和 API Secret 并保存，App 会马上验证能否使用。" = "Geh zu „Einstellungen → Handel“, füge API Key und API Secret ein und speichere; die App prüft sofort, ob sie funktionieren.";
 "网页端右上角头像进入「API 管理」（手机 App 在左上角头像 →「安全中心 / 更多 → API 管理」），点「创建 API Key」，在「账户类型」弹窗里选「交易账户」，备注随便填（如 Pearl Hub），API Key 类型选「API v4 Key」。" = "Öffne im Web oben rechts über dein Profil „API-Verwaltung“ (in der App: Profil oben links → „Sicherheit / Mehr → API-Verwaltung“), tippe auf „API-Schlüssel erstellen“, wähle im Dialog „Kontotyp“ die Option „Handelskonto“, vergib eine Notiz (z. B. Pearl Hub) und wähle „API v4 Key“.";
 "「账户类型」弹窗有三种：选「交易账户」。不要选「模拟交易」（虚拟盘，无法读写实盘资产），也不要选「第三方应用」（仅限 Gate 预设的合作托管平台固定服务器 IP，Pearl Hub 由你的设备本机直连 Gate）。" = "Im Dialog „Kontotyp“ gibt es drei Optionen: Wähle „Handelskonto“. Wähle weder „Demo-Handel“ (nur Spielgeld) noch „Drittanbieter-Anwendung“ (nur für feste Server-IPs registrierter Partnerplattformen – Pearl Hub verbindet sich direkt von deinem Gerät).";
@@ -1466,9 +1458,52 @@
 "Gate 拒绝了读取充值地址的请求：请到 Gate「API 管理」为这把密钥开启「钱包 → 只读」权限。" = "Gate hat das Abrufen der Einzahlungsadresse abgelehnt: Bitte aktiviere in der Gate-„API-Verwaltung“ für diesen Schlüssel die Berechtigung „Wallet → Nur Lesen“.";
 "收款地址不在 Gate 提币白名单中。请先到 Gate 网站将该地址加入白名单并完成验证。" = "Die Empfängeradresse steht nicht auf deiner Gate-Auszahlungs-Whitelist. Bitte füge die Adresse zuerst auf der Gate-Website zur Whitelist hinzu und bestätige sie.";
 
-/* Real Cost warning notes & PearlHash rolling sample */
+/* Real Cost warning notes */
 "公开样本取自链上大额收款地址，可能含大额补贴或跨日补结，且该池未公开逐日结算明细；普通地址按公示费率扣费，预估收益仍按公示费率计算。" = "Öffentliche Stichproben stammen von großen Auszahlungsadressen auf der Chain und können private Rabatte oder Tagesabgrenzungen ohne öffentliche Einzelabrechnung enthalten; reguläre Adressen zahlen die angegebene Gebühr, die auch für den geschätzten Ertrag gilt.";
-"PearlHash 仅允许自家封闭协议客户端接入，且不公开区块列表、逐块 effort 与分账明细，外部无法独立核验其上报的 share 速率。" = "PearlHash lässt nur seine eigene Software mit geschlossenem Protokoll zu und veröffentlicht weder Blockliste noch Block-Effort oder Abrechnungsdetails; die gemeldete Share-Rate ist nicht unabhängig prüfbar.";
 "主链出块 %1$@ 个；已接受 share 工作量对应约 %2$@ 个理论块。" = "%1$@ Hauptketten-Blöcke gefunden. Akzeptierte Share-Arbeit entspricht etwa %2$@ Blöcken.";
-"Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留 7 天、3 位有效数字的每日算力，无法对早期窗口回溯复核。" = "Peryn gewährt großen Konten nichtöffentliche Rabattstufen (Adressen über 50 PH/s oder mit Sonder-Rabattkennzeichnung sind hier ausgeschlossen) und bietet keine Historien-API; Adressseiten speichern nur 7 Tage Tages-Hashrate auf 3 signifikante Stellen gerundet, sodass ältere Zeiträume nicht nachprüfbar sind.";
-"F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，且比其公布价格高约 0.5～0.7 个百分点，差额来源未公开。" = "F2Pool veröffentlicht weder öffentliche Kontoseiten noch Blockliste oder Abrechnungsdetails; dieser Wert stammt aus den Tagessummen eines einzelnen Lesekontos und liegt aus nicht offengelegten Gründen 0,5–0,7 Prozentpunkte über dem Startseitenpreis.";
+"Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留近期每日算力，无法对早期窗口回溯复核。" = "Peryn gewährt großen Konten nichtöffentliche Rabattstufen (Adressen über 50 PH/s oder mit Sonder-Rabattkennzeichnung sind hier ausgeschlossen) und bietet keine Historien-API; Adressseiten zeigen nur aktuelle Tages-Hashrates, sodass ältere Zeiträume nicht nachprüfbar sind.";
+"F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，不含逐小时算力明细，与首页价格的差额来源未公开。" = "F2Pool veröffentlicht weder öffentliche Kontoseiten noch Blockliste oder Abrechnungsdetails; dieser Wert stammt aus den Tagessummen eines einzelnen Lesekontos ohne stündliche Hashrate-Details, und der Pool legt die Abweichung vom Startseitenpreis nicht offen.";
+
+/* A delisted pool's monitor card (PoolKind.isDelisted) */
+"应 %@ 要求，我们已下架其矿池展示与数据接入。" = "Auf Wunsch von %@ haben wir den Eintrag und die Anbindung des Pools entfernt.";
+"已下架" = "Entfernt";
+
+/* Trade → exchange switch: how far the other exchange's last price is from the picked one's (exchange, percent) */
+"比 %@ 高 %@" = "%2$@ über %1$@";
+"比 %@ 低 %@" = "%2$@ unter %1$@";
+
+/* 挖矿 → 我的设备: device groups (sites with their own power pricing / hosting fee) */
+"%@ 台 · %@ 张卡 · %@" = "%@ Geräte · %@ Karten · %@";
+"/卡·月" = "/Karte·Mon.";
+"/月" = "/Mon.";
+"免电费" = "Strom gratis";
+"分组" = "Gruppe";
+"删除分组" = "Gruppe löschen";
+"单独电价" = "Eigener Tarif";
+"托管费" = "Hosting-Gebühr";
+"扣抽水 %@%%" = "nach %@%% Pool-Gebühr";
+"收入" = "Einnahmen";
+"整组每月" = "Monatlich, ganze Gruppe";
+"新分组" = "Neue Gruppe";
+"新建分组" = "Neue Gruppe";
+"无" = "Keine";
+"未分组" = "Ohne Gruppe";
+"未分组的设备和「默认电价」分组按此计电费。分组可在「我的设备」里单独设电价或免电费。" = "Geräte ohne Gruppe und Gruppen mit „Standardtarif“ zahlen diesen Preis. Eine Gruppe kann einen eigenen Tarif oder Gratisstrom haben – einstellbar unter Geräte.";
+"每卡每月" = "Monatlich, pro Karte";
+"电价" = "Strompreis";
+"移到分组" = "In Gruppe verschieben";
+"组里的设备会移到「未分组」，按默认电价计算。" = "Ihre Geräte wandern nach „Ohne Gruppe“ und nutzen den Standardtarif.";
+"编辑分组" = "Gruppe bearbeiten";
+"还没有设备" = "Noch keine Geräte";
+"默认电价" = "Standardtarif";
+"选择设备" = "Geräte wählen";
+"W/卡" = "W/Karte";
+
+"获取验证码失败" = "Bestätigungscode konnte nicht angefordert werden";
+"提现失败" = "Auszahlung fehlgeschlagen";
+"SafeTrade 未找到该提现地址。请核对收款地址和网络，或在 SafeTrade 地址簿检查该地址。" = "SafeTrade hat diese Auszahlungsadresse nicht gefunden. Prüfe die Empfangsadresse und das Netzwerk oder suche die Adresse im SafeTrade-Adressbuch.";
+"网络连接失败，请检查网络后重试。" = "Verbindung fehlgeschlagen. Prüfe deine Internetverbindung und versuche es erneut.";
+"无法读取交易所返回的信息，请稍后再试。" = "Die Antwort der Börse konnte nicht gelesen werden. Versuche es später erneut.";
+
+/* Blue question-mark note beside Pearlhash.io in PoolsOverview */
+"Pearlhash.io 是新上线的 PearlHash 矿池，公开了更完整的统计数据，并支持多种第三方客户端软件接入。" = "Pearlhash.io ist ein neuerer PearlHash-Pool, der umfassendere Pool-Daten veröffentlicht und mehrere Drittanbieter-Clients unterstützt.";

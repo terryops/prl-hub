@@ -4,11 +4,17 @@ import Charts
 
 /// Public, address-free overview of every Pearl mining pool.
 ///
-/// Built from lordofpearls.xyz (see LordOfPearlsClient): the explorer polls every pool's own
-/// API on one ~10-minute cadence and counts each pool's blocks ON-CHAIN by coinbase
-/// attribution, so the rows are comparable and the 出块 column doesn't rest on the pools'
-/// self-reporting. Two older sources stay wired behind it — miningpoolstats.stream, then the
-/// five pools that publish their own API — so the section degrades instead of going blank.
+/// Built from our server's snapshot (GET /v1/pools, the website's and the Android app's too): it
+/// reads every pool's own API on one 5-minute cadence and counts each pool's blocks ON-CHAIN, from
+/// our own node, by coinbase attribution — so the rows are comparable and the 出块 column doesn't
+/// rest on the pools' self-reporting.
+
+/// One sample of a pool's hashrate history (the server's 5-minute samples).
+struct PoolHashratePoint: Identifiable, Sendable {
+    let time: Double
+    let hashrate: Double?
+    var id: Double { time }
+}
 
 struct PoolOverview: Identifiable {
     let id: String          // unique per row (the pool's URL — 2Miners lists PPLNS and SOLO separately)
@@ -58,6 +64,10 @@ struct PoolOverview: Identifiable {
     /// The blocks a PPLNS / PROP Real Cost needs the week's work to be worth before the service
     /// estimates it (MIN_PPLNS_BLOCKS in alerts/src/pplns.js). Web: REAL_COST_MIN_BLOCKS.
     static let realCostMinBlocks = 100.0
+
+    /// Pools whose PPLNS / PROP Real Cost reaches back up to 30 days when the week is worth too few blocks
+    /// (the `span` of their source in alerts/src/pplns.js): Jetski and Pearlhash.io. Web: realCostLongSpan.
+    var realCostLongSpan: Bool { ["https://pearl.jetskipool.ai/", "https://pearlhash.io/"].contains(id) }
 
     /// Why a PPLNS / PROP Real Cost shows "—" when the week is the reason: the blocks the pool's
     /// hashrate was worth over its 7-day luck window, for the ⓘ beside the dash. Nil with a figure
@@ -164,7 +174,7 @@ struct PoolOverview: Identifiable {
                                      theoreticalPerPH: theoreticalEarningsPerPH,
                                      estimated: isPPS || blocksEstimated || blocksSample < 20,
                                      solo: isSolo, measurement: ppsMeasurement,
-                                     poolWarning: !isSolo ? PoolPayoutComparison.poolWarning(id: id, name: name) : nil,
+                                     poolWarning: !isSolo ? PoolPayoutComparison.poolWarning(id: id, name: name, isPPS: isPPS) : nil,
                                      mergeBonus: name == "F2Pool" && !isSolo ? .f2poolNOCK : nil)]
     }
 
@@ -253,14 +263,31 @@ struct PPSFeeMeasurement: Codable, Sendable {
     var theoryBasis: String? = nil
     /// Peryn's PPS+ is measured per fee tier: "founding" or "standard".
     var tier: String? = nil
+    /// Peryn's per-address median Real Cost (matches the server's realFeePercent).
+    var medianPercent: Double? = nil
+    /// Actual mined days within the window, and their active span when narrower than start..end.
+    var activeDays: Int? = nil
+    var from: Double? = nil
+    var to: Double? = nil
 
     var realFeePercent: Double? {
         guard theoryBasis == "hashrate_chain",
               netPRL.isFinite, netPRL >= 0, expectedPRL.isFinite, expectedPRL > 0,
+              netPRL / expectedPRL <= 2,
               start.isFinite, end.isFinite, start > 0, end > start,
               measuredAt.isFinite, measuredAt >= end, sampleCount > 0 else { return nil }
+        if pool == "Peryn", let median = medianPercent, median.isFinite, median >= -100, median <= 100 {
+            return median
+        }
         let value = (1 - netPRL / expectedPRL) * 100
         return value.isFinite ? value : nil
+    }
+
+    var period: (start: Double, end: Double) {
+        if let from, let to, from.isFinite, to.isFinite, from >= start, to > from, to <= end {
+            return (from, to)
+        }
+        return (start, end)
     }
 }
 
@@ -295,15 +322,31 @@ struct PoolOrphans: Sendable, Equatable {
     var percent: Double { Double(orphans) / Double(blocks) * 100 }
 }
 
-/// What a shared-reward Real Cost is made of, in the ⓘ beside it: the fee, the pool's orphans
-/// and the rest (the work it loses, and measurement error). Each part is rounded to the 2
-/// decimals the table shows and the rest is what is left, so the parts add up to the figure.
+/// What a shared-reward Real Cost is made of, in the ⓘ beside it: the fee, the same-window
+/// multiplicative orphan cost `(1 − fee) × orphanRate`, and the rest (lost work and measurement
+/// error). Each part is rounded to 2 decimals and `other` absorbs rounding so parts add up to total.
 struct RealFeeBreakdown: Equatable {
     let fee: Double
     let orphans: PoolOrphans?
     let orphanPercent: Double?
     let other: Double
     let total: Double
+    let days: Int?
+    let capped: Bool
+
+    init?(_ wire: SharedOverview.Row.Payout.Breakdown?) {
+        guard let wire,
+              wire.feePercent.isFinite, wire.orphanPercent.isFinite, wire.otherPercent.isFinite, wire.totalPercent.isFinite,
+              wire.blocks > 0, wire.orphans >= 0, wire.orphans <= wire.blocks else { return nil }
+        let round = { (x: Double) -> Double in let r = (x * 100).rounded() / 100; return r == 0 ? 0 : r }
+        self.fee = round(wire.feePercent)
+        self.total = round(wire.totalPercent)
+        self.orphans = PoolOrphans(SharedOverview.Orphans(blocks: wire.blocks, orphans: wire.orphans))
+        self.orphanPercent = round(wire.orphanPercent)
+        self.other = round(total - self.fee - (self.orphanPercent ?? 0))
+        self.days = wire.days.flatMap { $0 > 0 ? $0 : nil }
+        self.capped = wire.capped == true
+    }
 
     init?(fee: Double?, realCost: Double?, orphans: PoolOrphans?) {
         guard let fee, fee.isFinite, let realCost, realCost.isFinite else { return nil }
@@ -311,19 +354,20 @@ struct RealFeeBreakdown: Equatable {
         self.fee = round(fee)
         self.total = round(realCost)
         self.orphans = orphans
-        self.orphanPercent = orphans.map { round($0.percent) }
+        self.orphanPercent = orphans.map { round((1 - fee / 100) * $0.percent) }
         self.other = round(total - self.fee - (orphanPercent ?? 0))
+        self.days = nil
+        self.capped = false
     }
 }
 
 /// Income shortfall against theory: a PPS settlement measurement, or the service's estimate
 /// for a shared-reward payout. SOLO leaves real cost blank.
 struct PoolPayoutComparison {
-    enum RealCostWarning: Equatable, Sendable { case negative, closedProtocol, peryn, f2pool }
+    enum RealCostWarning: Equatable, Sendable { case negative, peryn, f2pool }
 
-    static func poolWarning(id: String, name: String) -> RealCostWarning? {
-        if id == "https://pearlhash.xyz/" || name == "PearlHash" { return .closedProtocol }
-        if id == "https://peryn.ai/" || name == "Peryn" { return .peryn }
+    static func poolWarning(id: String, name: String, isPPS: Bool = true) -> RealCostWarning? {
+        if isPPS, id == "https://peryn.ai/" || name == "Peryn" { return .peryn }
         if id == "https://www.f2pool.com/" || name == "F2Pool" { return .f2pool }
         return nil
     }
@@ -347,8 +391,10 @@ struct PoolPayoutComparison {
     var founding: PoolFounding? = nil
     /// Real Cost per fee tier (Peryn's PPS+), listed in the Real Cost's ⓘ.
     var feeTiers: PoolFeeTiers? = nil
-    /// The row's orphans over the last week, for the breakdown of a shared-reward Real Cost.
+    /// The row's orphans over the last week, for fallback breakdown when server omits `serverBreakdown`.
     var orphans: PoolOrphans? = nil
+    /// Same-window multiplicative breakdown sent by the server for effort-based PPLNS / PROP payouts.
+    var serverBreakdown: SharedOverview.Row.Payout.Breakdown? = nil
 
     var isPPS: Bool { scheme.uppercased().hasPrefix("PPS") || scheme.uppercased().hasPrefix("FPPS") }
 
@@ -390,7 +436,7 @@ struct PoolPayoutComparison {
     /// The window the Real Cost was measured over.
     var realFeePeriod: (start: Double, end: Double)? {
         guard realFeePercent != nil else { return nil }
-        if isPPS, let measurement { return (measurement.start, measurement.end) }
+        if isPPS, let measurement { return measurement.period }
         return sharedEstimate.map { ($0.start, $0.end) }
     }
 
@@ -403,12 +449,13 @@ struct PoolPayoutComparison {
     /// PPLNS and PROP only: a PPS Real Cost is a settlement, with no parts to show.
     var realFeeBreakdown: RealFeeBreakdown? {
         guard !isPPS, !solo, sharedEstimate?.rolling == nil else { return nil }
+        if let wire = RealFeeBreakdown(serverBreakdown) { return wire }
         return RealFeeBreakdown(fee: feePercent, realCost: realFeePercent, orphans: orphans)
     }
 }
 
-/// Which feed the current rows came from — it decides the footnotes, because the columns
-/// mean subtly different things per source (a 24h window vs a 1000-block one).
+/// Which window the server's rows were measured over — it decides the footnotes: a 24h window
+/// ("lordofpearls", the name the snapshot keeps for older apps) or a 1000-block one.
 enum PoolsSource { case lordOfPearls, miningPoolStats, poolAPIs }
 
 @MainActor
@@ -422,108 +469,39 @@ final class PoolsOverviewStore: ObservableObject {
     /// Days the measured columns span (1 for lordofpearls' 24h window, ≈2.5 for
     /// miningpoolstats' 1000 blocks). Shown in the footnote so the numbers are legible.
     @Published var sampleDays: Double = 0
-    /// Drives the "数据来源 …" caption; .poolAPIs until a source answers.
+    /// Drives the footnotes; .poolAPIs until the server answers.
     @Published var source: PoolsSource = .poolAPIs
     @Published private(set) var updatedAt: Date?
 
-    /// The aggregators re-poll the pools every ~10 minutes (lordofpearls sends max-age=300 on
-    /// /pools), so re-entering the section within 5 minutes shows what's here.
+    /// The server rebuilds its snapshot every 5 minutes, so re-entering the section within that
+    /// shows what's here.
     private static let ttl: TimeInterval = 300
     private var fetchedAt: Date?
 
-    /// `force`: pull-to-refresh — skip the TTL AND the HTTP cache. Otherwise the feeds are read
-    /// with the protocol cache policy, so the sites' own Cache-Control applies.
+    /// `force`: pull-to-refresh — skip the TTL. Our server's snapshot (the website's and the
+    /// Android app's too) is the one source: when it can't be had, the rows on screen stay, and the
+    /// next visit asks again.
     func refresh(force: Bool = false) async {
         if loading { return }
         if !force, !pools.isEmpty, let t = fetchedAt, Date().timeIntervalSince(t) < Self.ttl { return }
         loading = true
         defer { loading = false }
-        let live = force
-        if let snapshot = try? await SharedPublicData.shared.overview(force: force), !snapshot.rows.isEmpty {
-            guard !Task.isCancelled else { return }
-            pools = Self.build(snapshot)
-            source = snapshot.source == "lordofpearls" ? .lordOfPearls : .miningPoolStats
-            sampleDays = snapshot.source == "lordofpearls" ? 1 : (snapshot.rows.first?.sampleDays ?? 1)
-            fetchedAt = Date()
-            updatedAt = Date(timeIntervalSince1970: snapshot.ts)
-            return
-        }
-        guard !Task.isCancelled else { return }
-        let measurementData = try? await Self.serverFeeData(live: live)
-        if let rows = try? await Self.lordOfPearls(live: live), !rows.isEmpty {
-            pools = Self.applyMeasurements(rows, data: measurementData)
-            sampleDays = 1          // the site's block column is a flat 24h count
-            source = .lordOfPearls
-            fetchedAt = Date()
-            updatedAt = fetchedAt
-            return
-        }
-        // Left the section mid-load: the requests above were cancelled, not refused — don't
-        // fall through and replace a good (shared) table with a fallback built from failures.
-        guard !Task.isCancelled else { return }
-        if let mps = try? await MiningPoolStatsClient(live: live).fetch() {
-            async let kryptex = try? KryptexClient().poolStats(live: live)
-            async let fortune = try? PearlFortuneClient().summary(live: live)
-            pools = Self.applyMeasurements(Self.build(mps, kryptex: await kryptex, fortune: await fortune), data: measurementData)
-            sampleDays = mps.sampleDays
-            source = .miningPoolStats
-            fetchedAt = Date()
-            updatedAt = fetchedAt
-            return
-        }
-        guard !Task.isCancelled else { return }
-        // Both aggregators unreachable → the six pools with their own public API, as before.
-        async let a = Self.alpha(live: live)
-        async let l = Self.lucky(live: live)
-        async let h = Self.hero(live: live)
-        async let p = Self.pearlHash(live: live)
-        async let f = Self.pearlFortune(live: live)
-        async let k = Self.kryptex(live: live)
-        async let chainTask = try? LordOfPearlsClient(live: live).publicStats()
-        // Sorted by hashrate like the primary path — the table renders rows in the order it
-        // is handed them, so an unsorted fallback would shuffle the ranking under the user.
-        var rows = [await a, await l, await h, await p, await f, await k]
-        if let chain = await chainTask, let reward = chain.rewardPerBlock,
-           let difficulty = chain.averageDifficulty(days: 1) ?? chain.difficulty {
-            let theoretical = reward * 86400 * 1e15 / (difficulty * prlWorkPerDifficulty)
-            for i in rows.indices where rows[i].theoreticalEarningsPerPH == nil && rows[i].name != "Pearl Fortune" {
-                rows[i].theoreticalEarningsPerPH = theoretical
-            }
-        }
-        guard !Task.isCancelled else { return }
-        pools = Self.applyMeasurements(rows.sorted { ($0.poolHashrate ?? 0) > ($1.poolHashrate ?? 0) }, data: measurementData)
-        sampleDays = 1
-        source = .poolAPIs
-        // A fallback table is a degraded answer — worth retrying on the next visit.
-        fetchedAt = nil
-        updatedAt = pools.contains { $0.poolHashrate != nil } ? Date() : nil
+        guard let snapshot = try? await SharedPublicData.shared.overview(force: force), !snapshot.rows.isEmpty,
+              !Task.isCancelled else { return }
+        pools = Self.listed(Self.build(snapshot))
+        source = snapshot.source == "lordofpearls" ? .lordOfPearls : .miningPoolStats
+        sampleDays = snapshot.source == "lordofpearls" ? 1 : (snapshot.rows.first?.sampleDays ?? 1)
+        fetchedAt = Date()
+        updatedAt = Date(timeIntervalSince1970: snapshot.ts)
     }
 
-    /// Explicit server observations only. Never read a device-specific audit cache.
-    static func applyMeasurements(_ rows: [PoolOverview], data: Data? = nil) -> [PoolOverview] {
-        guard let data, let measurements = try? JSONDecoder().decode([PPSFeeMeasurement].self, from: data) else { return rows }
-        return rows.map { original in
-            var row = original
-            // A pool measured per fee tier (Peryn): prefer the standard ("Other addresses") tier, as the service does.
-            let preferred = "standard"
-            row.ppsMeasurement = measurements.filter { observation in
-                observation.pool == row.name && observation.realFeePercent != nil &&
-                    row.payoutComparisons.contains { $0.isPPS && $0.scheme.uppercased() == observation.scheme.uppercased() }
-            }
-                .max { ($0.tier == preferred ? 1 : 0, $0.measuredAt) < ($1.tier == preferred ? 1 : 0, $1.measuredAt) }
-            return row
-        }
-    }
+    // MARK: the server's snapshot → the table
 
-    private static func serverFeeData(live: Bool) async throws -> Data {
-        struct Reply: Decodable { let ok: Bool; let measurements: [PPSFeeMeasurement] }
-        let data = try await PoolHTTP.get("https://pearlhub.net/v1/pool-fees", live: live)
-        let reply = try JSONDecoder().decode(Reply.self, from: data)
-        guard reply.ok else { throw URLError(.badServerResponse) }
-        return try JSONEncoder().encode(reply.measurements)
+    /// The table as shown: a pool delisted at its own request (PoolKind.isDelisted) gets no row, under its
+    /// name or, from a directory, its domain; its hashrate is the network's rest.
+    static func listed(_ rows: [PoolOverview]) -> [PoolOverview] {
+        rows.filter { !PoolKind.isDelistedRow(name: $0.name, urls: [$0.id, $0.site]) }
     }
-
-    // MARK: lordofpearls → the table
 
     /// Use the same normalized rows as Web, including each source's actual window.
     static func build(_ snapshot: SharedOverview) -> [PoolOverview] {
@@ -557,14 +535,15 @@ final class PoolsOverviewStore: ObservableObject {
                 payout.mergeBonus = $0.mergeBonus
                 payout.founding = $0.founding
                 payout.feeTiers = $0.feeTiers
-                payout.poolWarning = !row.solo && !$0.solo ? PoolPayoutComparison.poolWarning(id: row.id, name: row.name) : nil
+                payout.poolWarning = !row.solo && !$0.solo ? PoolPayoutComparison.poolWarning(id: row.id, name: row.name, isPPS: payout.isPPS) : nil
                 // A shared-reward payout's Real Cost is the service's estimate; a PPS one keeps
                 // coming from the dated settlement measurement below.
                 if !payout.isPPS, !payout.solo, !row.solo {
-                    payout.rollingRequired = row.name == "HeroMiners" || row.name == "PearlHash"
+                    payout.rollingRequired = row.name == "HeroMiners"
                     let rolling = $0.realFeeEstimate?.validated(percent: $0.realFeePercent, period: $0.realFeePeriod)
                     if (!payout.rollingRequired && !$0.hasRollingEstimate) || rolling != nil {
                         payout.sharedEstimate = SharedRealFee(percent: $0.realFeePercent, period: $0.realFeePeriod, rolling: rolling)
+                        payout.serverBreakdown = $0.realFeeBreakdown
                     }
                     payout.orphans = PoolOrphans(row.orphans)
                 }
@@ -579,457 +558,14 @@ final class PoolsOverviewStore: ObservableObject {
         }
     }
 
-    /// The /pools table joined to the chain numbers /api/public publishes: the table itself
-    /// carries neither the network hashrate (→ 占比) nor the block reward (→ 收益/PH·天).
-    /// HeroMiners rides along because the site prints "—" for its hashrate while the pool's
-    /// own API does publish one — see `build` below.
-    private static func lordOfPearls(live: Bool) async throws -> [PoolOverview] {
-        let client = LordOfPearlsClient(live: live)
-        async let rowsTask = client.pools()
-        async let chainTask = client.publicStats()
-        async let heroTask = HeroMinersClient().stats(live: live)
-        async let mpsTask = MiningPoolStatsClient(live: live).fetch()
-        async let kryptexTask = KryptexClient().poolStats(live: live)
-        async let fortuneTask = PearlFortuneClient().summary(live: live)
-        let rows = try await rowsTask
-        let chain = try? await chainTask
-        let hero = try? await heroTask
-        return build(rows, chain: chain,
-                     heroHashrate: hero?.poolHashrate,
-                     mps: try? await mpsTask,
-                     kryptex: try? await kryptexTask,
-                     fortune: try? await fortuneTask,
-                     heroFeePercent: hero?.config?.fee?.value,
-                     heroScheme: hero?.config?.scheme)
-    }
-
-    static func build(_ rows: [LOPPool], chain: LOPPublic?, heroHashrate: Double?,
-                      mps: MPSCoin?, kryptex: KryptexPoolStats? = nil,
-                      fortune: PFSummary? = nil, heroFeePercent: Double? = nil,
-                      heroScheme: String? = nil) -> [PoolOverview] {
-        // The 24h chain-identity figure, the same one the monitor's dashboard shows: the
-        // site's own 60-block `networkhashps` ran ~10% high, understating every pool's 占比.
-        let network = chain?.networkHashrate24h ?? chain?.networkHashrate
-        let reward = chain?.rewardPerBlock ?? mps?.rewardPerBlock ?? 0
-        let expected = networkYield(reward: reward, network: network,
-                                    blockTime: chain?.blockTime24h ?? chain?.blockTimeSec)
-        let theoretical = chain?.averageDifficulty(days: 1).flatMap { difficulty in
-            reward > 0 ? reward * 86400 * 1e15 / (difficulty * prlWorkPerDifficulty) : nil
-        } ?? expected
-        var out = rows.map { r -> PoolOverview in
-            let key = brandKey(r.host)
-            let name = pretty[key] ?? r.name       // the site's own label when we have no better
-            // lordofpearls doesn't poll HeroMiners' hashrate ("does not publish a
-            // machine-readable feed" — it does; the site simply hasn't wired it), which would
-            // leave the network's third-biggest block producer with no 算力 and no 收益 at all.
-            // Its own API is the same kind of poll the site runs for every other row.
-            let filled = r.hashrate == nil && key == "herominers.com" ? heroHashrate : nil
-            let hps = r.hashrate ?? filled
-            let solo = (r.payout ?? "").uppercased() == "SOLO" || r.url.lowercased().contains("solo")
-            var o = PoolOverview(id: r.url.isEmpty ? r.name : r.url,
-                                 name: name,
-                                 site: r.url,
-                                 gradient: gradients[name] ?? Pearl.wash,
-                                 feeType: r.payout,
-                                 isSolo: solo,
-                                 poolHashrate: hps,
-                                 networkHashrate: network,
-                                 miners: r.miners,
-                                 blocksPerDay: r.blocks24h.map(Double.init),
-                                 blocksSample: r.blocks24h ?? 0,
-                                 feePercent: r.feePercent,
-                                 hashFromPoolAPI: filled != nil)
-            o.theoreticalEarningsPerPH = theoretical
-            // BEFORE the yield below: the correction can flip the row to PPS, and a PPS row's
-            // 收益/PH is the network's expected value rather than a block count.
-            if name == "Kryptex", let k = kryptex { applyKryptex(&o, k) }
-            if name == "Pearl Fortune" { o.feeType = "PPLNS"; o.feePercent = 2 }
-            if name == "PearlHash" { o.feePercent = PearlHashClient.fee }
-            if name == "HeroMiners" {
-                // The pool's own config: the aggregators list it as PPLNS, it pays PROP.
-                if let heroScheme { o.feeType = heroScheme; o.feeFromPoolAPI = true }
-                if let heroFeePercent { o.feePercent = heroFeePercent; o.feeFromPoolAPI = true }
-            }
-            if o.isPPS {
-                o.earningsPerPH = theoretical      // a fixed rate per share — see isPPS
-            } else if reward > 0, let h = hps, h > 0, let b = r.blocks24h, b >= 0 {
-                // Measured, luck-included yield over the same 24h the block column counts.
-                o.earningsPerPH = Double(b) * reward / (h / 1e15)
-                o.blocksEstimated = b < 20         // too few blocks to trust → shown as "~"
-            }
-            if name == "Pearl Fortune", let fortune { applyFortune(&o, fortune) }
-            if let history = mps?.data.first(where: {
-                samePoolHost(host($0), key: key) && !($0.url ?? "").lowercased().contains("solo")
-            }) {
-                applyHistory(&o, history)
-            }
-            let matchesPool: (LOPPublic.PoolIdentity?) -> Bool = { identity in
-                guard let url = identity?.url, let host = URLComponents(string: url)?.host else { return false }
-                return samePoolHost(host.lowercased(), key: key)
-            }
-            let lifetime = (chain?.lifetime?.top ?? []).filter { matchesPool($0.pool) }.compactMap(\.blocks)
-            if !lifetime.isEmpty { o.lifetimeBlocks = lifetime.reduce(0, +) }
-            let recent = (chain?.leaderboard?.recent_blocks ?? []).filter { matchesPool($0.pool) }
-                .compactMap(\.time).filter { $0.isFinite && $0 > 0 }.max()
-            if let recent {
-                o.lastBlockDate = max(o.lastBlockDate ?? .distantPast, Date(timeIntervalSince1970: recent))
-            }
-            return o
-        }
-        if let f2 = mps.flatMap({ f2pool($0, network: network) }) {
-            out.append(f2)
-        }
-        // The site ranks by live hashrate; re-sort so the rows it didn't rank itself
-        // (HeroMiners' filled hashrate, F2Pool) land where they belong. No hashrate = last.
-        return out.sorted { ($0.poolHashrate ?? -1) > ($1.poolHashrate ?? -1) }
-    }
-
-    /// lordofpearls lists eight pools but not F2Pool — while F2Pool does mine PRL (its blocks
-    /// land in the site's unattributed bucket), it is one of the pools this app itself watches,
-    /// and F2Pool publishes no pool-level API to fill the gap from. miningpoolstats does carry
-    /// it, so the row is merged from there — measured on THAT source's window (its last-1000-
-    /// block sample, ≈4 days) rather than the table's 24h, hence the footnote.
-    private static func f2pool(_ c: MPSCoin, network: Double?) -> PoolOverview? {
-        guard let p = c.data.first(where: { host($0) == "f2pool.com" }), p.hps > 0 else { return nil }
-        let days = c.sampleDays, sample = p.blocksIn1000
-        var o = PoolOverview(id: p.url ?? "f2pool.com",
-                             name: "F2Pool",
-                             site: p.url ?? "https://www.f2pool.com",
-                             gradient: gradients["F2Pool"] ?? Pearl.wash,
-                             feeType: feeType(p.feetype),
-                             poolHashrate: p.hps,
-                             networkHashrate: network,
-                             miners: p.minerCount,
-                             blocksPerDay: days > 0 && p.blocks_1000 != nil && sample >= 0 ? Double(sample) / days : nil,
-                             blocksSample: sample,
-                             feePercent: p.fee?.value,
-                             fromMiningPoolStats: true)
-        o.theoreticalEarningsPerPH = networkYield(reward: c.rewardPerBlock,
-                                                  network: c.network, blockTime: c.blockTime)
-        applyHistory(&o, p)
-        if o.isPPS {
-            o.earningsPerPH = o.theoreticalEarningsPerPH
-        } else if c.rewardPerBlock > 0, days > 0, p.blocks_1000 != nil, sample >= 0 {
-            o.earningsPerPH = Double(sample) * c.rewardPerBlock / (days * p.hps / 1e15)
-            o.blocksEstimated = sample < 20
-        }
-        return o
-    }
-
-    /// Kryptex, as Kryptex describes itself, laid over the aggregator's row.
-    ///
-    /// Both aggregators get its CONTRACT wrong — lordofpearls prints "PROP · 1%",
-    /// miningpoolstats "1" — while the pool runs PPS+ at 2% (SOLO 1%). That is not cosmetic:
-    /// a PPS pool eats its own luck and pays a fixed rate per share, so deriving its yield
-    /// from the blocks it happened to find measures the wrong thing entirely (see `isPPS`),
-    /// and at 21% of the network this is the row most likely to take the green badge on a
-    /// figure that was never a rate. The pool's own /pool/stats is the authority for its fee
-    /// and scheme, and carries a live miner/worker count while it's there.
-    private static func applyKryptex(_ o: inout PoolOverview, _ k: KryptexPoolStats) {
-        // The SOLO listing is a different contract (1%, lottery payout) and must keep the
-        // aggregator's row — /pool/stats describes the shared one.
-        guard !o.isSolo else { return }
-        if let t = k.fee_type, !t.isEmpty { o.feeType = t }
-        if let f = k.feePercent { o.feePercent = f }
-        if let m = k.miners, m > 0 { o.miners = m }
-        if let w = k.workers, w > 0 { o.workers = w }
-        if (o.poolHashrate ?? 0) <= 0, let h = k.poolHashrate {
-            o.poolHashrate = h
-            o.hashFromPoolAPI = true
-        }
-        o.feeFromPoolAPI = true
-    }
-
-    /// What one PH·day earns from the NETWORK, gross of fee: 单块奖励 × 每天出块 ÷ 全网算力.
-    /// This is the figure a PPS pool's fixed rate is written against, and it is what such a
-    /// row shows instead of a block count. Window-independent by construction: the network
-    /// hashrate a source reports and the block time it measures come from the same sample and
-    /// cancel (nethash ∝ difficulty ÷ blocktime), so a lucky hour can't inflate it.
-    ///
-    /// Deliberately NOT the rate a pool advertises: F2Pool's own PRL page quotes 0.0375
-    /// PRL/TH·day, which is its 194s block-time assumption — the chain has been running near
-    /// 300s, and one row priced on a different chain than the rest is worse than no row.
-    private static func networkYield(reward: Double, network: Double?, blockTime: Double?) -> Double? {
-        guard reward > 0, let n = network, n > 0, let bt = blockTime, bt > 0 else { return nil }
-        return reward * (86400 / bt) / (n / 1e15)
-    }
-
-    /// A pool's host reduced to the key `pretty`/`gradients` are written against: hosts are
-    /// subdomained per coin ("pearl.herominers.com"), and each source spells the names its
-    /// own way ("AlphaMine" is the app's AlphaPool).
-    private static func brandKey(_ host: String) -> String {
-        pretty.keys.first { host == $0 || host.hasSuffix("." + $0) } ?? host
-    }
-
-    /// Kryptex has two public domains; its history and live API use different ones.
-    private static func samePoolHost(_ host: String, key: String) -> Bool {
-        let other = brandKey(host)
-        return other == key || (pretty[other] != nil && pretty[other] == pretty[key])
-    }
-
-    private static func applyHistory(_ o: inout PoolOverview, _ p: MPSPool) {
-        o.hashrateHistory = p.hashrateHistory
-        o.averageHashrate7d = (p.hashrate_average_7d?.value).flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        o.lastBlockDate = p.lastBlockDate
-    }
-
-    // MARK: miningpoolstats → the table
-
-    /// Pretty names for the pools worth naming; everything else keeps its own domain, which is
-    /// honest and needs no upkeep as pools come and go.
-    private static let pretty: [String: String] = [
-        "alphapool.tech": "AlphaPool", "luckypool.io": "Lucky Pool", "herominers.com": "HeroMiners",
-        "pearlhash.xyz": "PearlHash", "pearlfortune.org": "Pearl Fortune", "f2pool.com": "F2Pool",
-        "pool.kryptex.com": "Kryptex", "kryptex.network": "Kryptex", "2miners.com": "2Miners",
-        "k1pool.com": "K1Pool",
-        "c3pool.org": "C3Pool", "baikalmine.com": "BaikalMine", "woolypooly.com": "WoolyPooly",
-        "suprnova.cc": "Suprnova", "rabbitminer.cc": "RabbitMiner", "grandpool.io": "GrandPool",
-        "himpool.com": "HimPool", "nushypool.com": "NushyPool", "akoyapool.com": "AkoyaPool",
-        "jetskipool.ai": "Jetski", "pearl.jetskipool.ai": "Jetski",
-    ]
-
     /// Each pool's own colour — the same in either palette (配色), so from `Pearl.classic`.
     private static let gradients: [String: LinearGradient] = [
         "AlphaPool": Pearl.classic.brand, "Lucky Pool": Pearl.classic.mint, "HeroMiners": Pearl.classic.positive,
-        "PearlHash": Pearl.classic.brandVivid, "Pearl Fortune": Pearl.classic.sunrise, "Kryptex": Pearl.classic.negative,
+        "Pearl Fortune": Pearl.classic.sunrise, "Kryptex": Pearl.classic.negative,
         // Teal-led, matching the slice the donut already gives F2Pool.
         "F2Pool": LinearGradient(colors: [Pearl.classic.teal, Pearl.classic.accent],
                                  startPoint: .topLeading, endPoint: .bottomTrailing),
     ]
-
-    /// The pool's own domain — the stable key behind both its name and its colour.
-    private static func host(_ p: MPSPool) -> String {
-        if let id = p.pool_id, !id.isEmpty { return id }
-        let h = (p.url.flatMap { URLComponents(string: $0)?.host } ?? "?")
-        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
-    }
-
-    /// "PPS+%2|SOLO%1" → "PPS+". The scheme, without the rates glued to it.
-    private static func feeType(_ raw: String?) -> String? {
-        guard let s = raw?.split(separator: "|").first?.split(separator: "%").first, !s.isEmpty
-        else { return nil }
-        return String(s)
-    }
-
-    static func build(_ c: MPSCoin, kryptex: KryptexPoolStats? = nil,
-                      fortune: PFSummary? = nil) -> [PoolOverview] {
-        let reward = c.rewardPerBlock, days = c.sampleDays, network = c.network
-        let expected = networkYield(reward: reward, network: network > 0 ? network : nil,
-                                    blockTime: c.blockTime)
-        return c.data
-            .filter { $0.hps > 0 }                      // a dead pool is noise, not a choice
-            .sorted { $0.hps > $1.hps }
-            .map { p -> PoolOverview in
-                let key = host(p)
-                let name = pretty[key] ?? key
-                let url = p.url ?? ""
-                // A pool that runs a SOLO endpoint alongside a shared one lists them as two
-                // rows under one pool_id (2Miners, K1Pool…) — tell them apart by the URL, not
-                // by feetype, which also says "SOLO" for a shared pool that merely offers it.
-                let solo = url.lowercased().contains("solo") || feeType(p.feetype) == "SOLO"
-                let hps = p.hps
-                let sample = p.blocksIn1000
-                var o = PoolOverview(id: url.isEmpty ? key : url,
-                                     name: solo && pretty[key] != nil ? name + " SOLO" : name,
-                                     site: url,
-                                     gradient: gradients[name] ?? Pearl.wash,
-                                     feeType: feeType(p.feetype),
-                                     isSolo: solo,
-                                     poolHashrate: hps,
-                                     networkHashrate: network > 0 ? network : nil,
-                                     miners: p.minerCount,
-                                     workers: p.workerCount,
-                                     blocksPerDay: days > 0 && p.blocks_1000 != nil && sample >= 0 ? Double(sample) / days : nil,
-                                     blocksSample: sample,
-                                     feePercent: p.fee?.value)
-                o.theoreticalEarningsPerPH = expected
-                applyHistory(&o, p)
-                // Before the yield, as in the lordofpearls path — the correction decides
-                // whether this row is measured at all.
-                if name == "Kryptex", let k = kryptex { applyKryptex(&o, k) }
-                if name == "Pearl Fortune" { o.feeType = "PPLNS"; o.feePercent = 2 }
-                if name == "PearlHash" { o.feePercent = PearlHashClient.fee }
-                if o.isPPS {
-                    o.earningsPerPH = expected          // fixed rate per share — see isPPS
-                } else if reward > 0, days > 0, hps > 0, p.blocks_1000 != nil, sample >= 0 {
-                    // Measured, luck-included yield: what this pool's hashrate ACTUALLY earned
-                    // over the sample, per PH per day. Gross of fee — fee has its own column.
-                    o.earningsPerPH = Double(sample) * reward / (days * hps / 1e15)
-                    o.blocksEstimated = sample < 20     // too few blocks to trust → shown as "~"
-                }
-                if name == "Pearl Fortune", let fortune { applyFortune(&o, fortune) }
-                return o
-            }
-    }
-
-    // MARK: fallback — the pools that publish their own API
-
-    private static func alpha(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "AlphaPool", name: "AlphaPool",
-                             site: "https://pearl.alphapool.tech", gradient: Pearl.classic.brand)
-        do {
-            let s = try await PoolClient().stats(live: live)
-            let coin = s.coins?.first
-            o.poolHashrate = (s.pool?.hashrate).map(parseHashrate)
-            o.networkHashrate = (coin?.network_hash).map(parseHashrate)
-            o.miners = s.pool?.miners24h
-            o.workers = s.pool?.workers
-            o.blocksPerDay = (s.pool?.blocks24h).map(Double.init)
-            o.blocksSample = s.pool?.blocks24h ?? 0
-            o.feePercent = s.feePercent
-            if let b24 = s.pool?.blocks24h, let rew = coin?.reward,
-               let hps = o.poolHashrate, hps > 0 {
-                o.earningsPerPH = Double(b24) * rew / (hps / 1e15)
-            }
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    private static func lucky(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "Lucky Pool", name: "Lucky Pool",
-                             site: "https://pearl.luckypool.io", gradient: Pearl.classic.mint)
-        do {
-            let v = try await LuckyPoolClient().statsV2(live: live)
-            o.feePercent = v.config?.fee
-            o.poolHashrate = v.stats?.hashrate
-            let now = Date().timeIntervalSince1970
-            var b24 = 0, rew24 = 0.0
-            for blk in v.blocks ?? [] {
-                guard (blk.status ?? "") != "orphaned", let tms = blk.timestamp else { continue }
-                if now - tms / 1000 < 86400 { b24 += 1; rew24 += (blk.reward ?? 0) / 1e8 }
-            }
-            o.blocksPerDay = Double(b24)
-            o.blocksSample = b24
-            if let hps = o.poolHashrate, hps > 0, rew24 > 0 {
-                o.earningsPerPH = rew24 / (hps / 1e15)
-            }
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    private static func hero(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "HeroMiners", name: "HeroMiners",
-                             site: "https://pearl.herominers.com", gradient: Pearl.classic.positive)
-        do {
-            let s = try await HeroMinersClient().stats(live: live)
-            o.feePercent = s.config?.fee?.value
-            o.poolHashrate = s.poolHashrate   // realHashrate, else the >>32 field scaled back up
-            o.miners = s.pool?.miners
-            o.workers = s.pool?.workers
-            let now = Date().timeIntervalSince1970
-            var times: [Double] = [], rew24 = 0.0
-            for blk in s.pool?.blocks ?? [] {
-                let p = blk.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
-                guard p.count > 7, let t = Double(p[1]), p[6] != "orphaned" else { continue }
-                if now - t < 86400 { times.append(t); rew24 += (Double(p[7]) ?? 0) / HeroMinersClient.coinUnits }
-            }
-            if let oldest = times.min(), let hps = o.poolHashrate, hps > 0, !times.isEmpty {
-                let span = min(max((now - oldest) / 3600, 1), 24)   // hours the feed covers, 1…24
-                o.blocksPerDay = Double(times.count) / span * 24
-                o.blocksSample = times.count
-                o.earningsPerPH = (rew24 / span * 24) / (hps / 1e15)
-                o.blocksEstimated = (now - oldest) < 23 * 3600      // feed shorter than ~23h
-            }
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    private static func pearlHash(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "PearlHash", name: "PearlHash",
-                             site: "https://pearlhash.xyz", gradient: Pearl.classic.brandVivid)
-        o.feePercent = PearlHashClient.fee
-        do {
-            let client = PearlHashClient()
-            // The pool's own node answers for the network, and its wallet ledger for its blocks
-            // — so this row carries 占比 and a measured 收益/PH even with every aggregator down.
-            async let chainTask = try? client.chainInfo(live: live)
-            async let blocksTask = try? client.recentBlocks(live: live)
-            let s = try await client.stats(live: live)
-            o.poolHashrate = s.hashrate
-            o.miners = s.total_accounts
-            o.workers = s.total_workers
-            o.networkHashrate = (await chainTask?.networkhashps).flatMap { $0 > 0 ? $0 : nil }
-            // Measured over the window the feed actually covers (one page ≈ 8h), the same way
-            // HeroMiners' fallback row is measured — extrapolated to a day and marked "~",
-            // because 8 hours of luck is not a day's worth of evidence.
-            let blocks = await blocksTask ?? []
-            let now = Date().timeIntervalSince1970
-            let times = blocks.compactMap { ($0.timeMs).map { $0 / 1000 } }.filter { now - $0 < 86400 }
-            if let oldest = times.min(), !times.isEmpty, let hps = o.poolHashrate, hps > 0 {
-                let span = min(max((now - oldest) / 3600, 1), 24)      // hours covered, 1…24
-                let rewards = blocks.map(\.rewardPRL).filter { $0 > 0 }.sorted()
-                let reward = rewards.isEmpty ? 0 : rewards[rewards.count / 2]
-                o.blocksPerDay = Double(times.count) / span * 24
-                o.blocksSample = times.count
-                o.earningsPerPH = Double(times.count) / span * 24 * reward / (hps / 1e15)
-                o.blocksEstimated = (now - oldest) < 23 * 3600
-            }
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    /// Kryptex from its own API alone — no aggregator involved, so this row is also the
-    /// yardstick the corrections above are written against.
-    private static func kryptex(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "Kryptex", name: "Kryptex",
-                             site: "https://pool.kryptex.com/prl", gradient: Pearl.classic.negative)
-        do {
-            let client = KryptexClient()
-            async let blocksTask = try? client.blocks(live: live)
-            let s = try await client.poolStats(live: live)
-            o.poolHashrate = s.poolHashrate
-            o.networkHashrate = s.networkHashrate
-            o.miners = s.miners
-            o.workers = s.workers
-            o.feePercent = s.feePercent
-            o.feeType = s.fee_type
-            o.feeFromPoolAPI = true
-            // PPS+ — the yield is the CONTRACT's, i.e. what one PH·day is worth on the network,
-            // not what this pool's blocks happened to pay. Both inputs come from the pool's own
-            // block feed: the subsidy, and a block time measured across network heights (the
-            // pool's advertised `block_time` of 120s is a config value, ~half the real one).
-            let blocks = await blocksTask ?? []
-            o.earningsPerPH = networkYield(reward: KryptexClient.rewardPerBlock(from: blocks)
-                                               ?? s.rewardPerBlock ?? 0,
-                                           network: o.networkHashrate,
-                                           blockTime: KryptexClient.blockTime(from: blocks))
-            o.theoreticalEarningsPerPH = o.earningsPerPH
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    private static func pearlFortune(live: Bool) async -> PoolOverview {
-        var o = PoolOverview(id: "Pearl Fortune", name: "Pearl Fortune",
-                             site: "https://pearlfortune.org", gradient: Pearl.classic.sunrise,
-                             feeType: "PPLNS", feePercent: 2)
-        do {
-            let s = try await PearlFortuneClient().summary(live: live)
-            applyFortune(&o, s)
-        } catch { o.error = Loc("暂时无法获取矿池数据") }
-        return o
-    }
-
-    /// PF supplies actual and expected coins for the SAME rolling window and work sample.
-    static func applyFortune(_ o: inout PoolOverview, _ s: PFSummary) {
-        o.feeType = "PPLNS"
-        o.feePercent = s.pool_stats?.pool_fee_rate.map { ($0 * 10000).rounded() / 100 } ?? 2
-        o.feeFromPoolAPI = true
-        // PF's own network figure only when the row has none (its stand-alone row): a table
-        // built with the chain's 24h figure keeps that for every row, or this pool's 占比
-        // would be measured against a different network from the others'.
-        o.networkHashrate = o.networkHashrate ?? s.stats?.network_hashrate.map(parseHashrate)
-        let roll = s.pool_stats?.rolling_stats ?? []
-        if let h = roll.first(where: { $0.hours == 1 })?.hashrate, h > 0 { o.poolHashrate = h }
-        guard let r24 = roll.first(where: { $0.hours == 24 }),
-              let h = r24.hashrate, h > 0 else { return }
-        if o.poolHashrate == nil { o.poolHashrate = h }
-        o.blocksPerDay = r24.block_count.map(Double.init)
-        o.blocksSample = r24.block_count ?? 0
-        o.blocksEstimated = o.blocksSample < 20
-        // Clear older-source values when this window omits either half of the comparison.
-        o.earningsPerPH = r24.total_coins.map { $0 / (h / 1e15) }
-        o.theoreticalEarningsPerPH = r24.expected_coins.map { $0 / (h / 1e15) }
-    }
 }
 
 /// Pool overview rendered as a section inside the PRL monitor's segmented control.
@@ -1231,9 +767,14 @@ private struct PoolComparisonTable: View {
                     ForEach(sortedPools) { pool in
                         Divider()
                         VStack(alignment: .leading, spacing: lineGap) {
-                            if let url = URL(string: pool.site), ["http", "https"].contains(url.scheme ?? "") {
-                                Link(pool.name, destination: url).foregroundStyle(.primary)
-                            } else { Text(pool.name) }
+                            HStack(spacing: 4) {
+                                if let url = URL(string: pool.site), ["http", "https"].contains(url.scheme ?? "") {
+                                    Link(pool.name, destination: url).foregroundStyle(.primary)
+                                } else { Text(pool.name) }
+                                if pool.id == "https://pearlhash.io/" {
+                                    PoolNoteHelpButton(label: pool.name, text: Loc("Pearlhash.io 是新上线的 PearlHash 矿池，公开了更完整的统计数据，并支持多种第三方客户端软件接入。"))
+                                }
+                            }
                             Text(pool.share.map { f($0 * 100, 1) + "%" } ?? "—")
                                 .font(.caption2).foregroundStyle(.secondary)
                             if pool.isSolo { Text("SOLO").font(.caption2).foregroundStyle(.orange) }
@@ -1412,10 +953,13 @@ private struct PoolComparisonTable: View {
                         if column == .realFee, amount != nil || comparison.rollingRequired {
                             RealFeeHelpButton(payout: comparison)
                         }
-                        // A "—" whose week is worth too few blocks to take luck out (Jetski): why, in an ⓘ beside it.
+                        // A "—" whose week is worth too few blocks to take luck out (Jetski, Pearlhash.io): why, in an ⓘ beside it.
                         if column == .realFee, amount == nil, let blocks = pool.realCostFewBlocks(comparison) {
-                            PearlInfoTip(Loc("%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。满 %3$@ 块才显示真实费用。",
-                                             pool.name, f(blocks, 0), f(PoolOverview.realCostMinBlocks, 0)))
+                            PearlInfoTip(pool.realCostLongSpan
+                                ? Loc("%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。统计期会往前放宽，最多 30 天，满 %3$@ 块就显示真实费用。",
+                                      pool.name, f(blocks, 0), f(PoolOverview.realCostMinBlocks, 0))
+                                : Loc("%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。满 %3$@ 块才显示真实费用。",
+                                      pool.name, f(blocks, 0), f(PoolOverview.realCostMinBlocks, 0)))
                                 .accessibilityLabel(Loc("真实费用说明"))
                         }
                         // Founding members' fee (Peryn) beside everyone's, as the Real Cost's ⓘ sits beside its figure.
@@ -1454,6 +998,9 @@ private struct PoolComparisonTable: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(pool.name).font(.system(size: 20, weight: .semibold))
+                if pool.id == "https://pearlhash.io/" {
+                    PoolNoteHelpButton(label: pool.name, text: Loc("Pearlhash.io 是新上线的 PearlHash 矿池，公开了更完整的统计数据，并支持多种第三方客户端软件接入。"))
+                }
                 if let url = URL(string: pool.site), ["http", "https"].contains(url.scheme ?? "") {
                     Link(destination: url) {
                         Image(systemName: "arrow.up.right.square").font(.caption)
@@ -1517,6 +1064,46 @@ private struct PoolComparisonTable: View {
     }
 }
 
+/// A blue question-mark popover button next to a pool name (e.g. Pearlhash.io).
+private struct PoolNoteHelpButton: View {
+    let label: String
+    let text: String
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing = true } label: {
+            Image(systemName: "questionmark.circle")
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .help(text)
+        .popover(isPresented: $showing, arrowEdge: .top) {
+            HStack(alignment: .top, spacing: 10) {
+                Text(text)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button { showing = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Loc("关闭"))
+            }
+            .foregroundStyle(.primary)
+            .padding(16)
+            .frame(width: 280)
+            .fixedSize(horizontal: false, vertical: true)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
 /// Shared explanation next to the desktop column title and each phone metric.
 /// Its button stays separate from sorting so opening help never reorders pools.
 private struct RealFeeHelpButton: View {
@@ -1538,12 +1125,10 @@ private struct RealFeeHelpButton: View {
         switch payout?.realCostWarning {
         case .negative:
             Loc("公开样本取自链上大额收款地址，可能含大额补贴或跨日补结，且该池未公开逐日结算明细；普通地址按公示费率扣费，预估收益仍按公示费率计算。")
-        case .closedProtocol:
-            Loc("PearlHash 仅允许自家封闭协议客户端接入，且不公开区块列表、逐块 effort 与分账明细，外部无法独立核验其上报的 share 速率。")
         case .peryn:
-            Loc("Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留 7 天、3 位有效数字的每日算力，无法对早期窗口回溯复核。")
+            Loc("Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留近期每日算力，无法对早期窗口回溯复核。")
         case .f2pool:
-            Loc("F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，且比其公布价格高约 0.5～0.7 个百分点，差额来源未公开。")
+            Loc("F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，不含逐小时算力明细，与首页价格的差额来源未公开。")
         case nil:
             nil
         }
@@ -1647,7 +1232,7 @@ private struct RealFeeHelpButton: View {
                     part(Loc("真实费用"), value: "≈" + Self.percent(parts.total), emphasized: true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    if parts.orphans != nil { Text(Loc("孤块：近 7 天该池找到、但没被链收录的块，没有奖励。")) }
+                    if parts.orphans != nil { Text(Loc("孤块：统计期内该池找到、但没被链收录的块，没有奖励。")) }
                     Text(Loc("其他：矿池损耗的算力和统计误差。"))
                 }
                 .font(.caption)
@@ -1783,10 +1368,10 @@ private struct PoolComparisonNotes: View {
             } else {
                 Text(Loc("收益/PH·天 = 该池实际挖到的块 × 单块奖励 ÷ 算力 ×（1 − 手续费），即到手 PRL；绿色 = 最高。"))
             }
-            if pools.contains(where: { $0.name == "HeroMiners" || $0.name == "PearlHash" }) {
-                Text(Loc("HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块。"))
+            if pools.contains(where: { $0.name == "HeroMiners" }) {
+                Text(Loc("HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块（Jetski、Pearlhash.io 七天不够时往前放宽，最多 30 天）。"))
             } else {
-                Text(Loc("真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池（如 PearlHash）显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块；否则显示「—」。"))
+                Text(Loc("真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块（Jetski、Pearlhash.io 7 天不够时往前放宽，最多 30 天）；否则显示「—」。"))
             }
             if source == .lordOfPearls {
                 Text(Loc("出块为最近 24 小时链上实测（按 coinbase 归属统计），算力取自各矿池自身 API。"))
@@ -1811,25 +1396,6 @@ private struct PoolComparisonNotes: View {
                 let coins = bonusCoins.joined(separator: " / ")
                 Text(Loc("「另得 %1$@」：该矿池对同一份算力另发 %1$@（联合挖矿），百分比约为占 PRL 收益的比例；需在矿池账户里另填 %1$@ 收款地址才会发放。未计入预估收益和真实费用。", coins))
             }
-            if pools.contains(where: \.hashFromPoolAPI) {
-                Text(Loc("HeroMiners 的算力数据源未收录，改取矿池自身 API。"))
-            }
-            // No numbers spelled out here: they come from the API and would go stale in the
-            // footnote the moment the pool changed them — the row already shows them.
-            if pools.contains(where: { $0.name == "Kryptex" && $0.feeFromPoolAPI }) {
-                Text(Loc("Kryptex 的费率与结算方式取自矿池自身 API（数据源记录有误）。"))
-            }
-            if pools.contains(where: { $0.name == "HeroMiners" && $0.feeFromPoolAPI }) {
-                Text(Loc("HeroMiners 的费率与结算方式取自矿池自身 API（数据源记录有误）。"))
-            }
-            if source == .lordOfPearls, pools.contains(where: \.fromMiningPoolStats) {
-                Text(Loc("F2Pool 数据源未收录，该行取自 miningpoolstats（出块按其最近 1000 个区块口径）。"))
-            }
-            switch source {
-            case .lordOfPearls:    Text(Loc("数据来源：lordofpearls.xyz"))
-            case .miningPoolStats: Text(Loc("数据来源：miningpoolstats.stream"))
-            case .poolAPIs:        EmptyView()
-            }
         }
         .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
@@ -1852,7 +1418,7 @@ private struct HashShareChart: View {
 
     private static let colors: [String: Color] = [
         "AlphaPool": Pearl.classic.accent, "Lucky Pool": .mint, "HeroMiners": .green,
-        "PearlHash": Pearl.classic.gold, "Pearl Fortune": .orange, "Kryptex": .purple,
+        "Pearl Fortune": .orange, "Kryptex": .purple,
         "F2Pool": Pearl.classic.teal,
     ]
 

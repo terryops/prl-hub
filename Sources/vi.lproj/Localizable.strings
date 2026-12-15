@@ -412,11 +412,9 @@
 "限价" = "Giá giới hạn";
 "隐藏" = "Ẩn";
 "难度恒定 · 线性外推" = "Độ khó cố định · Ngoại suy tuyến tính";
-"难度推导算力" = "Hashrate suy ra từ độ khó";
 "难度月增 %@%% → 出币逐日衰减" = "Độ khó tăng %@%% mỗi tháng → sản lượng giảm dần theo ngày";
 "难度月增长 %" = "Độ khó tăng mỗi tháng %";
 "难度月增长 = 预计全网算力每月涨幅；出币 ∝ 1/全网算力，按日衰减，用于回本天数与 30/90 天预测。0 = 难度恒定。" = "Độ khó tăng mỗi tháng = mức tăng hashrate mạng dự kiến mỗi tháng; sản lượng ∝ 1/hashrate mạng, giảm theo ngày, dùng cho số ngày hoàn vốn và dự báo 30/90 ngày. 0 = độ khó cố định.";
-"难度校正算力⚠" = "Hashrate hiệu chỉnh theo độ khó⚠";
 "难度衰减后" = "Sau khi độ khó suy giảm";
 "难度趋势 / 扩容推演" = "Xu hướng độ khó / Mô phỏng mở rộng";
 "难度趋势预测" = "Dự báo xu hướng độ khó";
@@ -503,7 +501,6 @@
 "暂无难度趋势数据" = "Chưa có dữ liệu xu hướng độ khó";
 "联网后显示难度趋势" = "Xu hướng độ khó hiển thị khi trực tuyến";
 "算力占比" = "Tỷ trọng hashrate";
-"其他/独立" = "Khác / solo";
 "删除" = "Xóa";
 "删除联系人" = "Xóa liên hệ";
 "%@ 位联系人 · 转账时一键选择" = "%@ liên hệ · chọn nhanh khi chuyển khoản";
@@ -592,13 +589,7 @@
 "「~」= 样本区块太少（<20），该数字运气成分大，仅供参考。" = "“~” = mẫu dưới 20 khối — chủ yếu là may rủi, chỉ mang tính tham khảo.";
 "SOLO 池为「彩票式」收益，不参与最高收益的比较。" = "Pool SOLO trả như xổ số, nên không tham gia so sánh “cao nhất”.";
 "PPS 池按份额固定结算，收益/PH·天 = 全网期望值（与该池运气无关）×（1 − 真实费用；尚未测出时用手续费），不参与最高收益的比较。" = "Pool PPS trả mức cố định theo share, nên PRL/PH·ngày là mức kỳ vọng của mạng (may rủi của pool không đến tay bạn) × (1 − chi phí thực, hoặc phí khi chưa đo được) và không tham gia so sánh “cao nhất”.";
-"数据来源：miningpoolstats.stream" = "Nguồn: miningpoolstats.stream";
 "出块为最近 24 小时链上实测（按 coinbase 归属统计），算力取自各矿池自身 API。" = "Số khối được đếm on-chain trong 24h qua (theo quy thuộc coinbase); hashrate lấy từ API của chính mỗi pool.";
-"HeroMiners 的算力数据源未收录，改取矿池自身 API。" = "Nguồn không có hashrate của HeroMiners, nên số này lấy từ API của chính pool.";
-"Kryptex 的费率与结算方式取自矿池自身 API（数据源记录有误）。" = "Phí và cơ chế thanh toán của Kryptex lấy từ API của chính pool (nguồn ghi sai).";
-"HeroMiners 的费率与结算方式取自矿池自身 API（数据源记录有误）。" = "Phí và cơ chế thanh toán của HeroMiners lấy từ API của chính pool (nguồn ghi sai).";
-"数据来源：lordofpearls.xyz" = "Nguồn: lordofpearls.xyz";
-"F2Pool 数据源未收录，该行取自 miningpoolstats（出块按其最近 1000 个区块口径）。" = "Nguồn không có F2Pool; dòng này lấy từ miningpoolstats (số khối đo trên 1000 khối gần nhất của nguồn đó).";
 "行情数据源无响应" = "Nguồn dữ liệu không phản hồi";
 "暂停监控" = "Tạm dừng theo dõi";
 "恢复监控" = "Tiếp tục theo dõi";
@@ -1106,7 +1097,7 @@
 
 // Pool income comparison
 "真实费用" = "Chi phí thực";
-"真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池（如 PearlHash）显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块；否则显示「—」。" = "Chi phí thực = (1 − thu nhập sau phí pool ÷ thu nhập lý thuyết) × 100%; giá trị âm nghĩa là thu nhập vượt lý thuyết. PPS, PPS+ và FPPS dùng số liệu thu nhập đã quyết toán trong khoảng thời gian xác định. PPLNS và PROP được ước tính từ các khối pool tìm được và phí công bố trong kỳ lấy mẫu, đã loại bỏ may mắn tìm khối: effort của từng khối do chính pool công bố cho biết mỗi khối tốn bao nhiêu công, nên chỉ còn lại phí và phần công mà pool làm mất. Các pool không công bố effort theo khối (như PearlHash), thiếu dữ liệu và phương thức khác hiển thị “—”. Không gồm phí phần mềm và chuyển tiền. PF hiển thị PPS và PPLNS riêng biệt. PPLNS và PROP cần ít nhất 5 ngày dữ liệu trong 7 ngày gần nhất, effort của từng khối do chính pool công bố cho khoảng đó, và hashrate của pool đủ để kỳ vọng ít nhất 100 khối; nếu không sẽ hiển thị “—”.";
+"真实费用 =（1 − 扣池费后收益 ÷ 理论收益）× 100%；负值表示收益高于理论。PPS、PPS+ 与 FPPS 使用有统计区间的结算样本。PPLNS、PROP 根据统计期内的矿池出块和公示池费估算，并扣除出块运气：矿池自己公布的每块工作量（effort）说明这些块用了多少算力，剩下的就是池费和矿池损耗的算力。不公布每块工作量的矿池显示「—」，数据不足或其他方案同样显示「—」。不含矿工软件抽水及转账费。PF 分别展示 PPS 与 PPLNS。PPLNS 与 PROP 需要最近 7 天内至少 5 天的数据、矿池自己公布的这段时间每个块的工作量（effort），且这段时间按矿池算力应出至少 100 个块（Jetski、Pearlhash.io 7 天不够时往前放宽，最多 30 天）；否则显示「—」。" = "Chi phí thực = (1 − thu nhập sau phí pool ÷ thu nhập lý thuyết) × 100%; giá trị âm nghĩa là thu nhập vượt lý thuyết. PPS, PPS+ và FPPS dùng số liệu thu nhập đã quyết toán trong khoảng thời gian xác định. PPLNS và PROP được ước tính từ các khối pool tìm được và phí công bố trong kỳ lấy mẫu, đã loại bỏ may mắn tìm khối: effort của từng khối do chính pool công bố cho biết mỗi khối tốn bao nhiêu công, nên chỉ còn lại phí và phần công mà pool làm mất. Các pool không công bố effort theo khối, thiếu dữ liệu và phương thức khác hiển thị “—”. Không gồm phí phần mềm và chuyển tiền. PF hiển thị PPS và PPLNS riêng biệt. PPLNS và PROP cần ít nhất 5 ngày dữ liệu trong 7 ngày gần nhất, effort của từng khối do chính pool công bố cho khoảng đó, và hashrate của pool đủ để kỳ vọng ít nhất 100 khối (với Jetski và Pearlhash.io, nếu 7 ngày không đủ thì khoảng đo được kéo dài tối đa 30 ngày); nếu không sẽ hiển thị “—”.";
 "真实费用取自有日期的结算样本；「≈」表示网络历史插值估算，含统计误差，不等同于矿池额外抽水。" = "Chi phí thực dựa trên mẫu quyết toán có ngày. “≈” là nội suy lịch sử mạng, có sai số đo lường và không chứng minh pool thu thêm phí.";
 
 "数据说明" = "Thông tin dữ liệu";
@@ -1146,7 +1137,7 @@
 "%1$@/%2$@ 块" = "%1$@/%2$@ khối";
 "其他" = "Khác";
 "%@ · 已扣除出块运气" = "%@ · đã loại bỏ may mắn tìm khối";
-"孤块：近 7 天该池找到、但没被链收录的块，没有奖励。" = "Khối mồ côi: khối pool tìm được trong 7 ngày qua nhưng chuỗi không giữ lại; không có phần thưởng.";
+"孤块：统计期内该池找到、但没被链收录的块，没有奖励。" = "Khối mồ côi: khối pool tìm được trong kỳ thống kê này nhưng chuỗi không giữ lại; không có phần thưởng.";
 "其他：矿池损耗的算力和统计误差。" = "Khác: phần công mà pool làm mất và sai số thống kê.";
 
 "左右滑动查看完整对比" = "Vuốt ngang để so sánh tất cả các cột";
@@ -1190,8 +1181,8 @@
 "App 直接连接的第三方服务" = "Dịch vụ ứng dụng kết nối trực tiếp";
 "blockbook.pearlresearch.ai。查余额和记录时发送钱包的扩展公钥（xpub，可据此推出这个钱包的全部地址）；转账时广播本机签好的交易。" = "blockbook.pearlresearch.ai. Để hiển thị số dư và lịch sử, ứng dụng gửi khóa công khai mở rộng của ví (xpub, từ đó có thể suy ra mọi địa chỉ của ví); khi chuyển tiền, ứng dụng phát giao dịch đã ký trên thiết bị này.";
 "Pearl 区块浏览器" = "Trình khám phá khối Pearl";
-"添加矿池监控后，App 把收益地址（F2Pool 为只读页链接）发给对应矿池。" = "Với mỗi trình theo dõi pool bạn thêm, ứng dụng gửi địa chỉ nhận thưởng (với F2Pool là liên kết trang chỉ đọc) đến pool đó.";
-"矿池公开接口" = "API của pool đào";
+"刷新矿池监控时，App 把矿池和收益地址（F2Pool 为只读页链接和账户名）发给我们的服务器，由服务器向矿池查询。服务器只缓存查询结果 5 分钟，不保存地址。" = "Với trình theo dõi pool, ứng dụng gửi pool và địa chỉ nhận thưởng (với F2Pool là liên kết trang chỉ đọc và tên tài khoản) đến máy chủ của chúng tôi, máy chủ sẽ truy vấn pool. Máy chủ chỉ lưu đệm kết quả 5 phút và không lưu địa chỉ.";
+"矿池监控" = "Theo dõi pool";
 "SafeTrade、CoinGecko、WhatToMine、MiningPoolStats、open.er-api.com 等公开数据源，请求不带地址。" = "Các nguồn công khai như SafeTrade, CoinGecko, WhatToMine, MiningPoolStats và open.er-api.com. Các yêu cầu không kèm địa chỉ.";
 "行情与汇率" = "Giá và tỷ giá";
 "存在你设备上的数据" = "Dữ liệu lưu trên thiết bị của bạn";
@@ -1378,6 +1369,7 @@
 
 /* Pools: why a PPLNS / PROP Real Cost is "—" (too few blocks), in the ⓘ beside it */
 "%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。满 %3$@ 块才显示真实费用。" = "Hashrate của %1$@ trong 7 ngày qua chỉ đủ cho khoảng %2$@ khối, quá ít để loại bỏ may mắn tìm khối. Chi phí thực hiển thị từ %3$@ khối.";
+"%1$@ 近 7 天的算力只够出约 %2$@ 块，块太少，扣不准出块运气。统计期会往前放宽，最多 30 天，满 %3$@ 块就显示真实费用。" = "Hashrate của %1$@ trong 7 ngày qua chỉ đủ cho khoảng %2$@ khối, quá ít để loại bỏ may mắn tìm khối. Khoảng đo được kéo dài tối đa 30 ngày; chi phí thực hiển thị khi đạt %3$@ khối.";
 
 /* Rolling share-work output estimates. */
 "%@ 天统计估计" = "Ước tính thống kê trong %@ ngày";
@@ -1387,7 +1379,7 @@
 "尚未确认长期折损；观测产出仍包含出块运气的影响。" = "Chưa xác nhận tổn thất dài hạn; sản lượng quan sát vẫn chịu ảnh hưởng của may rủi tìm khối.";
 "以矿池记录的已接受 share 工作量为基准，手续费 %@ 与孤块损失各计一次。区间不包含算力上报和矿池计数误差。" = "Dựa trên công việc share được pool ghi nhận. Phí %@ và tổn thất khối mồ côi được tính mỗi khoản một lần. Khoảng không bao gồm sai số báo hashrate hoặc số liệu pool.";
 "暂无可用的滚动估计；需要至少五个完整 UTC 日、100 个块及其工作量记录。" = "Chưa có ước tính trượt hiện tại. Cần ít nhất năm ngày UTC đầy đủ và 100 khối có dữ liệu công việc từng vòng.";
-"HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块。" = "HeroMiners và PearlHash dùng tối đa 30 ngày UTC đầy đủ, ít nhất năm ngày và 100 khối; khoảng bao gồm may rủi. Ước tính PPLNS/PROP khác cần năm ngày quan sát trong bảy ngày gần nhất, effort từng khối và ít nhất 100 khối kỳ vọng.";
+"HeroMiners 使用最近 30 天内的完整 UTC 日记录，至少需要五天和 100 个块，区间包含出块运气。其他 PPLNS／PROP 估算需要最近七天内至少五天观测、逐块 effort，且理论工作量足够产生至少 100 个块（Jetski、Pearlhash.io 七天不够时往前放宽，最多 30 天）。" = "HeroMiners dùng tối đa 30 ngày UTC đầy đủ, ít nhất năm ngày và 100 khối; khoảng bao gồm may rủi. Ước tính PPLNS/PROP khác cần năm ngày quan sát trong bảy ngày gần nhất, effort từng khối và ít nhất 100 khối kỳ vọng (Jetski và Pearlhash.io: tối đa 30 ngày nếu bảy ngày không đủ).";
 
 "Real Cost 以矿工实报工作量为基准，包含矿工费、工作量认可损失与结算扣减，不计入出块运气。" = "Real Cost dựa trên công việc phần mềm đào báo cáo, gồm phí phần mềm, công việc không được ghi nhận và khoản khấu trừ thanh toán, không gồm may mắn tìm khối.";
 
@@ -1457,7 +1449,7 @@
 "回到「设置 → 交易」，在 Gate 区域粘贴 API Key 和 Secret 并保存，App 会马上验证权限与白名单状态。" = "Quay lại «Cài đặt → Giao dịch», dán API Key và Secret vào mục Gate rồi lưu; ứng dụng sẽ kiểm tra ngay quyền và danh sách trắng IP.";
 "SafeTrade 与 Gate API 密钥" = "Khóa API SafeTrade & Gate";
 "只存在你的钥匙串里（开着 iCloud 钥匙串时由 Apple 端到端加密同步）；交易请求由 App 签名后直接发往 safetrade.com 或 api.gateio.ws。" = "Chỉ lưu trong Chuỗi khóa của bạn (được Apple đồng bộ mã hóa đầu cuối khi bật Chuỗi khóa iCloud); các yêu cầu giao dịch được ký ngay trên thiết bị và gửi trực tiếp tới safetrade.com hoặc api.gateio.ws.";
-"SafeTrade、Gate、CoinGecko、WhatToMine、MiningPoolStats、open.er-api.com 等公开数据源，请求不带地址。" = "Các nguồn dữ liệu công khai gồm SafeTrade, Gate, CoinGecko, WhatToMine, MiningPoolStats, open.er-api.com; yêu cầu không kèm địa chỉ ví.";
+"SafeTrade、Gate、CoinGecko、open.er-api.com 等公开数据源，请求不带地址。" = "Các nguồn dữ liệu công khai gồm SafeTrade, Gate, CoinGecko, open.er-api.com; yêu cầu không kèm địa chỉ ví.";
 "回到「设置 → 交易」，粘贴 API Key 和 API Secret 并保存，App 会马上验证能否使用。" = "Vào Cài đặt → Giao dịch, dán API Key và API Secret rồi lưu; ứng dụng sẽ kiểm tra ngay xem key có dùng được không.";
 "网页端右上角头像进入「API 管理」（手机 App 在左上角头像 →「安全中心 / 更多 → API 管理」），点「创建 API Key」，在「账户类型」弹窗里选「交易账户」，备注随便填（如 Pearl Hub），API Key 类型选「API v4 Key」。" = "Trên web, mở biểu tượng hồ sơ góc trên bên phải → «Quản lý API» (trên ứng dụng: hồ sơ góc trên bên trái → «Bảo mật / Thêm → Quản lý API»), nhấn «Tạo API Key», chọn «Tài khoản giao dịch» trong hộp thoại «Loại tài khoản», điền ghi chú (ví dụ Pearl Hub) và chọn «API v4 Key».";
 "「账户类型」弹窗有三种：选「交易账户」。不要选「模拟交易」（虚拟盘，无法读写实盘资产），也不要选「第三方应用」（仅限 Gate 预设的合作托管平台固定服务器 IP，Pearl Hub 由你的设备本机直连 Gate）。" = "Hộp thoại «Loại tài khoản» có ba lựa chọn: hãy chọn «Tài khoản giao dịch». Đừng chọn «Giao dịch thử» (chỉ dùng tiền ảo) hay «Ứng dụng bên thứ ba» (chỉ dành cho IP máy chủ cố định của nền tảng đối tác; Pearl Hub kết nối trực tiếp từ thiết bị của bạn).";
@@ -1466,9 +1458,52 @@
 "Gate 拒绝了读取充值地址的请求：请到 Gate「API 管理」为这把密钥开启「钱包 → 只读」权限。" = "Gate từ chối yêu cầu lấy địa chỉ nạp: vui lòng bật quyền «Ví → Chỉ đọc» cho khóa này trong mục «Quản lý API» trên Gate.";
 "收款地址不在 Gate 提币白名单中。请先到 Gate 网站将该地址加入白名单并完成验证。" = "Địa chỉ nhận chưa có trong danh sách trắng rút tiền trên Gate. Vui lòng thêm và xác minh địa chỉ này trên trang web Gate trước.";
 
-/* Real Cost warning notes & PearlHash rolling sample */
+/* Real Cost warning notes */
 "公开样本取自链上大额收款地址，可能含大额补贴或跨日补结，且该池未公开逐日结算明细；普通地址按公示费率扣费，预估收益仍按公示费率计算。" = "Mẫu công khai lấy từ các địa chỉ nhận lớn trên chuỗi, có thể gồm khoản hoàn riêng hoặc bù trừ qua ngày và không có bảng kê hằng ngày công khai; địa chỉ thường vẫn chịu phí công bố nên lợi suất ước tính tính theo phí công bố.";
-"PearlHash 仅允许自家封闭协议客户端接入，且不公开区块列表、逐块 effort 与分账明细，外部无法独立核验其上报的 share 速率。" = "PearlHash chỉ cho phép phần mềm giao thức đóng riêng và không công bố danh sách khối, effort từng khối hay sổ chia thưởng; tốc độ share báo cáo không thể kiểm chứng độc lập.";
 "主链出块 %1$@ 个；已接受 share 工作量对应约 %2$@ 个理论块。" = "Đã tìm thấy %1$@ khối chuỗi chính. Công việc share được chấp nhận dự báo khoảng %2$@ khối.";
-"Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留 7 天、3 位有效数字的每日算力，无法对早期窗口回溯复核。" = "Peryn áp dụng mức hoàn phí riêng không công khai cho các địa chỉ lớn (đã loại trừ địa chỉ trên 50 PH/s hoặc có nhãn hoàn phí đặc biệt) và không cung cấp API lịch sử; trang địa chỉ chỉ lưu hashrate ngày làm tròn 3 chữ số có nghĩa trong 7 ngày nên không thể đối chiếu lại các kỳ trước.";
-"F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，且比其公布价格高约 0.5～0.7 个百分点，差额来源未公开。" = "F2Pool không công bố trang tài khoản công khai, danh sách khối hay chi tiết thanh toán; con số này tính từ tổng hợp ngày của một tài khoản chỉ đọc duy nhất và cao hơn giá trang chủ khoảng 0,5–0,7 điểm phần trăm mà chưa rõ nguyên nhân.";
+"Peryn 对大算力地址设有非公开返点分层（重算已剔除 > 50 PH/s 及标有特殊返点身份的地址），且不提供历史 API，地址页面仅保留近期每日算力，无法对早期窗口回溯复核。" = "Peryn áp dụng mức hoàn phí riêng không công khai cho các địa chỉ lớn (đã loại trừ địa chỉ trên 50 PH/s hoặc có nhãn hoàn phí đặc biệt) và không cung cấp API lịch sử; trang địa chỉ chỉ lưu hashrate ngày gần đây nên không thể đối chiếu lại các kỳ trước.";
+"F2Pool 不公开任何账户页面、区块列表或逐笔结算明细；该数值仅基于单一只读账户的每日汇总测算，不含逐小时算力明细，与首页价格的差额来源未公开。" = "F2Pool không công bố trang tài khoản công khai, danh sách khối hay chi tiết thanh toán; con số này tính từ tổng hợp ngày của một tài khoản chỉ đọc duy nhất (không có chi tiết hashrate theo giờ), và pool không công bố nguyên nhân chênh lệch với giá trang chủ.";
+
+/* A delisted pool's monitor card (PoolKind.isDelisted) */
+"应 %@ 要求，我们已下架其矿池展示与数据接入。" = "Theo yêu cầu của %@, chúng tôi đã gỡ danh sách và tích hợp của pool này.";
+"已下架" = "Đã gỡ";
+
+/* Trade → exchange switch: how far the other exchange's last price is from the picked one's (exchange, percent) */
+"比 %@ 高 %@" = "Cao hơn %@ %@";
+"比 %@ 低 %@" = "Thấp hơn %@ %@";
+
+/* 挖矿 → 我的设备: device groups (sites with their own power pricing / hosting fee) */
+"%@ 台 · %@ 张卡 · %@" = "%@ thiết bị · %@ card · %@";
+"/卡·月" = "/card·tháng";
+"/月" = "/tháng";
+"免电费" = "Miễn phí điện";
+"分组" = "Nhóm";
+"删除分组" = "Xóa nhóm";
+"单独电价" = "Giá điện riêng";
+"托管费" = "Phí hosting";
+"扣抽水 %@%%" = "sau phí pool %@%%";
+"收入" = "Thu nhập";
+"整组每月" = "Hàng tháng, cả nhóm";
+"新分组" = "Nhóm mới";
+"新建分组" = "Tạo nhóm";
+"无" = "Không";
+"未分组" = "Chưa phân nhóm";
+"未分组的设备和「默认电价」分组按此计电费。分组可在「我的设备」里单独设电价或免电费。" = "Thiết bị chưa phân nhóm và các nhóm dùng “Giá điện mặc định” tính theo giá này. Mỗi nhóm có thể đặt giá điện riêng hoặc miễn phí điện trong mục Thiết bị.";
+"每卡每月" = "Hàng tháng, mỗi card";
+"电价" = "Giá điện";
+"移到分组" = "Chuyển sang nhóm";
+"组里的设备会移到「未分组」，按默认电价计算。" = "Thiết bị trong nhóm sẽ chuyển sang “Chưa phân nhóm” và tính theo giá điện mặc định.";
+"编辑分组" = "Sửa nhóm";
+"还没有设备" = "Chưa có thiết bị";
+"默认电价" = "Giá điện mặc định";
+"选择设备" = "Chọn thiết bị";
+"W/卡" = "W/card";
+
+"获取验证码失败" = "Không lấy được mã xác minh";
+"提现失败" = "Rút tiền thất bại";
+"SafeTrade 未找到该提现地址。请核对收款地址和网络，或在 SafeTrade 地址簿检查该地址。" = "SafeTrade không tìm thấy địa chỉ rút tiền này. Hãy kiểm tra địa chỉ nhận và mạng hoặc tìm địa chỉ đó trong sổ địa chỉ SafeTrade.";
+"网络连接失败，请检查网络后重试。" = "Không thể kết nối. Hãy kiểm tra kết nối Internet rồi thử lại.";
+"无法读取交易所返回的信息，请稍后再试。" = "Không đọc được phản hồi của sàn giao dịch. Vui lòng thử lại sau.";
+
+/* Blue question-mark note beside Pearlhash.io in PoolsOverview */
+"Pearlhash.io 是新上线的 PearlHash 矿池，公开了更完整的统计数据，并支持多种第三方客户端软件接入。" = "Pearlhash.io là pool PearlHash mới hơn, công bố dữ liệu pool đầy đủ hơn và hỗ trợ nhiều phần mềm khách của bên thứ ba.";

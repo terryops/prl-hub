@@ -26,7 +26,7 @@ enum AccountConfig {
         let fields = ["lang", "monitors", "wallets", "rules", "window", "settingsUpdated", "calculator", "contacts", "autoRefresh", "monitorOrder", "secondary", "theme", "devices", "fleetSettings"]
         func pick(_ value: [String: Any], _ keys: [String]) -> [String: Any] { value.filter { keys.contains($0.key) } }
         var out = pick(config, fields)
-        for (field, keys) in [("monitors", ["pool", "addr", "acct", "label", "alert", "after", "again", "paused"]), ("wallets", ["addr", "label"]), ("rules", ["kind", "value", "window", "enabled", "seen_fired", "repeat"]), ("contacts", ["name", "address", "note"]), ("devices", ["name", "gpu", "count", "rented", "hoursPerDay", "customPearl", "rentDaily", "rentCurrency", "rentFX", "sourceKey"])] {
+        for (field, keys) in [("monitors", ["pool", "addr", "acct", "label", "alert", "after", "again", "paused"]), ("wallets", ["addr", "label"]), ("rules", ["kind", "value", "window", "enabled", "seen_fired", "repeat"]), ("contacts", ["name", "address", "note"]), ("devices", ["name", "gpu", "count", "rented", "hoursPerDay", "customPearl", "rentDaily", "rentCurrency", "rentFX", "sourceKey", "watts"])] {
             out[field] = ((out[field] as? [[String: Any]]) ?? []).map { pick($0, $0["deleted"] as? Bool == true ? ["id", "updated", "deleted"] : ["id", "updated", "deleted"] + keys) }
         }
         if let c = out["calculator"] as? [String: Any] { out["calculator"] = pick(c, ["gpu", "count", "th", "watts", "hardware", "hours", "fee", "electricity", "rent", "rented", "rentCoversPower", "growth", "price", "yield", "networkHash"]) }
@@ -35,6 +35,9 @@ enum AccountConfig {
         if let f = out["fleetSettings"] as? [String: Any] {
             var clean = pick(f, ["powerBudgetW", "powerBudgetEnabled", "syncWPerTH", "selfDilution", "fxManual", "manualFX", "rentEnabled", "growthMode", "sortKey", "selectedGPU"])
             clean["rents"] = ((f["rents"] as? [String: [String: Any]]) ?? [:]).mapValues { pick($0, ["daily", "currency", "fx"]) }
+            if let groups = f["groups"] as? [[String: Any]] {
+                clean["groups"] = groups.map { pick($0, ["id", "name", "power", "kwhPrice", "fee", "feeAmount", "currency", "fx", "budgetW", "members"]) }
+            }
             out["fleetSettings"] = clean
         }
         return out
@@ -763,7 +766,9 @@ enum WebSharedMerge {
         // currencies overwrote each other's, and a pinned rate priced the other one ~8× off.
         "fleetSettings.fxManual": "prl.fxManual",
         "fleetSettings.rentEnabled": "prl.rentEnabled", "fleetSettings.growthMode": "prl.live",
-        "fleetSettings.rents": "prl.rents", "fleetSettings.sortKey": "prl.sort"
+        "fleetSettings.rents": "prl.rents", "fleetSettings.sortKey": "prl.sort",
+        // 我的设备 groups (sites), whole list: stored here as the JSON of [DeviceGroup].
+        "fleetSettings.groups": PRLStore.groupsKey
     ]
     static var nativeKeys: Set<String> { Set(paths.values).union(["prl.devices", "prl.rentCcy", "prl.rentFX", "wallet.contacts"]) }
     static func value(_ path: String, in config: [String: Any]) -> Any? {
@@ -790,11 +795,16 @@ enum WebSharedMerge {
             guard let n = row[key] as? Double, n.isFinite, (0...1e12).contains(n) else { return false }
         }
         if let v = row["rentFX"], !(v is NSNull), !((v as? Double).map { $0.isFinite && $0 > 0 } ?? false) { return false }
+        if let v = row["watts"], !(v is NSNull), !((v as? Double).map { $0.isFinite && (0...1e7).contains($0) } ?? false) { return false }
         return true
     }
     static func content(_ row: [String: Any], section: String) -> [String: Any] {
         let keys = section == "contacts" ? ["name", "address", "note"] : ["name", "gpu", "count", "rented", "hoursPerDay", "customPearl", "rentDaily", "rentCurrency", "rentFX", "sourceKey"]
-        return Dictionary(uniqueKeysWithValues: keys.map { ($0, row[$0] ?? (section == "contacts" && $0 == "note" ? "" : NSNull())) })
+        var out = Dictionary(uniqueKeysWithValues: keys.map { ($0, row[$0] ?? (section == "contacts" && $0 == "note" ? "" : NSNull())) })
+        // A device's power override is part of it only when set, so rows agreed before the
+        // field existed don't all read as edited (and overwrite one set elsewhere) the first time.
+        if section == "devices", let w = row["watts"], !(w is NSNull) { out["watts"] = w }
+        return out
     }
     static func merge(local: [String: Any], remote: [String: Any], base previous: WebSharedBase?, now: Int64) throws -> WebSharedResult {
         var config = remote, base = previous ?? WebSharedBase(), native: [String: Any] = [:], upload = false
@@ -823,6 +833,9 @@ enum WebSharedMerge {
                 if changed {
                     var next = index.map { rows[$0] } ?? [:]
                     for (key, value) in content(row, section: section) { next[key] = value }
+                    // Edited here: our override, or none (null — the account keeps one a row
+                    // without the key leaves out, for apps that don't know it).
+                    if section == "devices" { next["watts"] = row["watts"] ?? NSNull() }
                     next["id"] = index.flatMap { rows[$0]["id"] as? String } ?? row["id"]
                     next.removeValue(forKey: "deleted")
                     next["updated"] = max(now, (next["updated"] as? NSNumber)?.int64Value ?? 0) + 1
@@ -1032,6 +1045,9 @@ enum WebSharedMerge {
             else if path == "calculator.price" || path == "calculator.yield" { local[path] = live ? NSNull() : raw }
             else if path == "calculator.growth", live { continue }
             else if path == "fleetSettings.growthMode" { local[path] = d.bool(forKey: key) ? "auto" : "manual" }
+            else if path == "fleetSettings.groups" {
+                if let data = raw as? Data, let groups = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] { local[path] = groups }
+            }
             else if path == "fleetSettings.rents", let data = raw as? Data, let rents = try? JSONSerialization.jsonObject(with: data) as? [String: Double] {
                 local[path] = rents.mapValues { ["daily": $0, "currency": rentCode, "fx": rentRate] as [String: Any] }
             } else { local[path] = raw }
@@ -1050,6 +1066,26 @@ enum WebSharedMerge {
         }
         return defaults[language] ?? "USD"
     }
+    /// The worker's rules for fleetSettings.groups (alerts/src/account-config.js deviceGroups): a
+    /// list this side would upload must pass them, or the worker refuses the whole configuration.
+    static func validGroups(_ value: Any) -> Bool {
+        guard let groups = value as? [[String: Any]], groups.count <= 100 else { return false }
+        let known: Set<String> = ["id", "name", "power", "kwhPrice", "fee", "feeAmount", "currency", "fx", "budgetW", "members"]
+        let ident = { (v: Any?) in (v as? String).map { $0.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil } ?? false }
+        let amount = { (v: Any?) in (v as? NSNumber).map { $0.doubleValue.isFinite && (0...1e9).contains($0.doubleValue) } ?? false }
+        var ids = Set<String>()
+        for g in groups {
+            guard Set(g.keys).isSubset(of: known), ident(g["id"]), let id = g["id"] as? String, ids.insert(id).inserted,
+                  let name = g["name"] as? String, name.utf16.count <= 100,
+                  let power = g["power"] as? String, power.utf16.count <= 32, let fee = g["fee"] as? String, fee.utf16.count <= 32,
+                  amount(g["kwhPrice"]), amount(g["feeAmount"]),
+                  let members = g["members"] as? [Any], members.count <= 2000, members.allSatisfy(ident) else { return false }
+            if let c = g["currency"], !(c is NSNull), !((c as? String).map { $0.utf16.count <= 16 } ?? false) { return false }
+            if let fx = g["fx"], !(fx is NSNull), !((fx as? Double).map { $0.isFinite && $0 > 0 } ?? false) { return false }
+            if let b = g["budgetW"], !(b is NSNull), !((b as? Double).map { $0.isFinite && $0 > 0 && $0 <= 1e7 } ?? false) { return false }
+        }
+        return true
+    }
     static func validSetting(_ path: String, _ value: Any) -> Bool {
         if ["calculator.price", "calculator.yield", "calculator.networkHash"].contains(path), value is NSNull { return true }
         if ["autoRefresh", "calculator.rentCoversPower", "fleetSettings.powerBudgetEnabled", "fleetSettings.selfDilution", "fleetSettings.fxManual", "fleetSettings.rentEnabled"].contains(path) { return value is Bool }
@@ -1059,6 +1095,7 @@ enum WebSharedMerge {
         if path == "fleetSettings.growthMode" { return (value as? String).map { ["auto", "manual"].contains($0) } ?? false }
         if path == "fleetSettings.sortKey" { return (value as? String).flatMap { SortKey(accountValue: $0) } != nil }
         if path == "fleetSettings.selectedGPU" { return (value as? String).map { $0.count <= 64 } ?? false }
+        if path == "fleetSettings.groups" { return validGroups(value) }
         if path == "fleetSettings.rents" {
             guard let rents = value as? [String: [String: Any]] else { return false }
             return rents.values.allSatisfy { rent in
@@ -1102,6 +1139,8 @@ enum WebSharedMerge {
                 }
                 writes.append((key, try JSONSerialization.data(withJSONObject: converted, options: .sortedKeys)))
                 writes.append(("prl.rentCcy", rentCode)); writes.append(("prl.rentFX", targetRate))
+            } else if path == "fleetSettings.groups", let groups = value as? [[String: Any]] {
+                writes.append((key, try JSONSerialization.data(withJSONObject: groups, options: .sortedKeys)))
             } else if path == "fleetSettings.sortKey", let raw = value as? String, let sort = SortKey(accountValue: raw) { writes.append((key, sort.rawValue))
             } else if path == "calculator.fee", let n = value as? Double, (0...100).contains(n) { writes.append((key, n / 100)) }
             else if path == "calculator.networkHash", let n = value as? Double, n > 0, n.isFinite { writes.append((key, n / 1e18)) }

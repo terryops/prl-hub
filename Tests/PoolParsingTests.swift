@@ -2,16 +2,17 @@ import Foundation
 import Testing
 @testable import Pearl
 
-/// The per-pool sources (shared by the app's cards and the widget) against recorded payloads.
-/// Expected values were computed independently from the same fixtures with the PRE-refactor
-/// mapping (PoolWatch.fetchWatchDataOnce + each client's "not mining here" gate), so these pin
-/// the move into Sources/WidgetShared/Pools as behaviour-preserving.
+/// What the app makes of /v1/pool/stats replies. Tests/Fixtures/pearlhub_stats_*.json are the
+/// server's parseStats run over the recorded pool payloads (alerts/test/web.test.js keeps them in
+/// step), and the expected values are the ones the app's own per-pool parsers produced from those
+/// payloads before the reads moved to the server — so these pin the move as behaviour-preserving.
 struct PoolParsingTests {
-    /// The instant the online/offline cut-offs are judged against (fixtures are from just before).
-    let now = 1_790_475_200.0
+    private func stats(_ pool: String) throws -> PoolMinerStats {
+        try #require(try PearlHubPools.parse(try Fixture.data("pearlhub_stats_\(pool).json")))
+    }
 
-    @Test func alphaPoolIdleMinerIsFound() throws {
-        let s = try #require(try AlphaPoolSource.parse(try Fixture.data("alphapool_miner_idle.json"), now: now))
+    @Test func alphaPoolIdleMiner() throws {
+        let s = try stats("alphapool")
         #expect(s.windows == [.live, .hour, .day])
         #expect(close(s.pending, 0.92900789))
         #expect(close(s.paid, 13.19344688))
@@ -20,14 +21,8 @@ struct PoolParsingTests {
         #expect(s.value(.live) == 0)
     }
 
-    /// AlphaPool answers 200 with zeros for an address it has never seen — that must read as
-    /// "未在此矿池挖矿", not as a found miner doing 0 H/s.
-    @Test func alphaPoolStrangerIsNotFound() throws {
-        #expect(try AlphaPoolSource.parse(try Fixture.data("alphapool_miner_empty.json"), now: now) == nil)
-    }
-
     @Test func luckyPool() throws {
-        let s = try #require(try LuckyPoolSource.parse(try Fixture.data("luckypool_miner.json"), now: now))
+        let s = try stats("luckypool")
         #expect(close(s.pending, 13.29889069))
         #expect(close(s.paid, 3039.00403603))
         #expect(s.pendingKind == .withdrawableAndUnconfirmed)
@@ -40,8 +35,8 @@ struct PoolParsingTests {
         #expect(close(s.value(.day), 1_665_315_710_915_441))
     }
 
-    @Test func heroMinersScalesEveryRateBy2To32() throws {
-        let s = try #require(try HeroMinersSource.parse(try Fixture.data("herominers_miner.json"), now: now))
+    @Test func heroMinersScaledBy2To32() throws {
+        let s = try stats("herominers")
         #expect(close(s.pending, 13.54228383))
         #expect(close(s.paid, 510.91818277))
         #expect(s.workers.count == 3)
@@ -53,19 +48,8 @@ struct PoolParsingTests {
         #expect(close(s.value(.day), 1_415_614_134_065_561.8))
     }
 
-    @Test func heroMinersStrangerIsNotFound() throws {
-        #expect(try HeroMinersSource.parse(try Fixture.data("herominers_miner_empty.json"), now: now) == nil)
-    }
-
-    private func pf<T: Decodable>(_ name: String, _ t: T.Type) throws -> T? {
-        try JSONDecoder().decode(PFEnvelope<T>.self, from: try Fixture.data(name)).data
-    }
-
-    @Test func pearlFortuneFull() throws {
-        let detail = try #require(try pf("pearlfortune_miner.json", PFMinerDetail.self))
-        let s = try #require(PearlFortuneSource.combine(detail: detail,
-                                                        conn: try pf("pearlfortune_connections.json", PFConnections.self),
-                                                        ledger: try pf("pearlfortune_ledger.json", PFLedger.self)))
+    @Test func pearlFortune() throws {
+        let s = try stats("pearlfortune")
         #expect(close(s.pending, 1.10506955))
         #expect(close(s.paid, 63.40524874))
         #expect(s.workers.count == 8)
@@ -84,66 +68,8 @@ struct PoolParsingTests {
         #expect(close(storage.rate(.day), 238_843_688_127_861.56))
     }
 
-    /// A stale connection doesn't count; a rig with none left is offline at 0; a live one that
-    /// reports nothing leaves live out so the 1h stands in. Before 2026-11-06 a rig was a single
-    /// connection with no measured rates.
-    @Test func pearlFortuneConnections() throws {
-        let json = """
-        {"data":{"workers":[
-          {"worker":"a","sessions":[{"stale":false,"reported_hashrate":5},{"stale":true,"reported_hashrate":7}],
-           "pool":{"hashrate_1h":4,"observed_1h_s":3600,"hashrate_24h":3,"observed_24h_s":0}},
-          {"worker":"b","sessions":[{"stale":true,"reported_hashrate":7}],"pool":{"hashrate_1h":6,"observed_1h_s":60}},
-          {"worker":"c","sessions":[{"stale":false,"reported_hashrate":9,"reported_telemetry":{"hashrate_source":"proxy"}}],
-           "pool":{"hashrate_1h":8,"observed_1h_s":60}},
-          {"worker":"old","stale":false,"reported_hashrate":2}]}}
-        """
-        let s = try #require(PearlFortuneSource.live(PoolHTTP.decode(PFEnvelope<PFConnections>.self, from: Data(json.utf8)).data))
-        let rig = { (n: String) in s.workers.first { $0.name == n }! }
-        #expect(rig("a").online && rig("a").rates == [.live: 5, .hour: 4])
-        #expect(!rig("b").online && rig("b").rates == [.live: 0, .hour: 6])
-        #expect(rig("c").online && rig("c").rates == [.hour: 8] && rig("c").instant == 8)
-        #expect(rig("old").online && rig("old").rates == [.live: 2])
-    }
-
-    @Test func pearlFortuneStrangerIsNotFound() throws {
-        let detail = try #require(try pf("pearlfortune_miner_empty.json", PFMinerDetail.self))
-        #expect(PearlFortuneSource.combine(detail: detail,
-                                           conn: try pf("pearlfortune_connections_empty.json", PFConnections.self),
-                                           ledger: try pf("pearlfortune_ledger_empty.json", PFLedger.self)) == nil)
-        #expect(PearlFortuneSource.live(try pf("pearlfortune_connections_empty.json", PFConnections.self)) == nil)
-    }
-
-    /// The widget reads /connections alone — same rigs, same live total as the full read.
-    @Test func pearlFortuneLiveMatchesFull() throws {
-        let conn = try pf("pearlfortune_connections.json", PFConnections.self)
-        let live = try #require(PearlFortuneSource.live(conn))
-        let detail = try #require(try pf("pearlfortune_miner.json", PFMinerDetail.self))
-        let full = try #require(PearlFortuneSource.combine(detail: detail, conn: conn, ledger: nil))
-        #expect(close(live.liveRate, full.liveRate))
-        #expect(live.workers.count == full.workers.count)
-        #expect(live.onlineCount == full.onlineCount)
-    }
-
-    @Test func pearlHash() throws {
-        let pool = try JSONDecoder().decode(PearlHashStats.self, from: try Fixture.data("pearlhash_stats.json"))
-        let s = try #require(try PearlHashSource.parse(try Fixture.data("pearlhash_account.json"),
-                                                       poolHashrate: pool.hashrate ?? 0))
-        #expect(close(s.pending, 1.921944989121971))
-        #expect(close(s.paid, 54.67318902928431))
-        #expect(s.workers.count == 9)
-        #expect(close(s.value(.live), 486_951_712_142_131.2))
-        // No pending epoch in this snapshot → no pool-measured 1h, and none is offered.
-        #expect(s.windows == [.live])
-        // Duplicate rig labels are numbered, so the device sync can't collapse two rigs.
-        #expect(Set(s.workers.map(\.name)).count == s.workers.count)
-    }
-
     @Test func kryptex() throws {
-        let workers = try JSONDecoder().decode(KryptexWorkersResp.self, from: try Fixture.data("kryptex_workers.json")).results ?? []
-        let m = KryptexMiner(workers: workers,
-                             balance: try JSONDecoder().decode(KryptexBalance.self, from: try Fixture.data("kryptex_balance.json")),
-                             payouts: try JSONDecoder().decode(KryptexPayoutStats.self, from: try Fixture.data("kryptex_payouts.json")))
-        let s = try #require(KryptexSource.stats(m))
+        let s = try stats("kryptex")
         #expect(close(s.pending, 39.809957971072265))
         #expect(close(s.paid, 2903.8023297))
         #expect(s.windows == [.m30, .h3, .day])
@@ -155,15 +81,10 @@ struct PoolParsingTests {
         #expect(close(s.liveRate, 6_805_439_436_915_416))
     }
 
-    @Test func kryptexStrangerIsNotFound() throws {
-        let workers = try JSONDecoder().decode(KryptexWorkersResp.self, from: try Fixture.data("kryptex_workers_empty.json")).results ?? []
-        #expect(KryptexSource.stats(KryptexMiner(workers: workers, balance: nil, payouts: nil)) == nil)
-    }
-
-    /// Jetski: the pool's calculated 5m / 1h / 6h (never the miner-reported `hashrate`, null on
-    /// P3630), grains → PRL, and a worker stale 10 min after its last share like the pool's page.
+    /// Jetski: the pool's calculated 5m / 1h / 6h, grains → PRL, and a worker stale 10 min after
+    /// its last share like the pool's page.
     @Test func jetski() throws {
-        let s = try #require(try JetskiSource.parse(try Fixture.data("jetski_miner.json"), now: 1_792_283_530))
+        let s = try stats("jetski")
         #expect(s.windows == [.live, .hour, .h6])
         #expect(close(s.pending, 4.19832521))
         #expect(close(s.paid, 348.29822081))
@@ -179,20 +100,10 @@ struct PoolParsingTests {
         #expect(close(s.workers[3].rate(.h6), 75_957_291_994_074.08))
     }
 
-    /// 200 with zeros and no workers for an address the pool has never seen.
-    @Test func jetskiStrangerIsNotFound() throws {
-        #expect(try JetskiSource.parse(try Fixture.data("jetski_miner_empty.json"), now: 1_792_283_590) == nil)
-        // Known by its payouts alone: found, with no workers.
-        let paidOnly = Data(#"{"hashrate_5m":0,"total_paid_grains":250000000,"last_share_time":null,"workers":[]}"#.utf8)
-        let s = try #require(try JetskiSource.parse(paidOnly, now: 0))
-        #expect(close(s.paid, 2.5) && s.workers.isEmpty)
-    }
-
     /// Peryn: 1h and 24h only, per account and per rig; the pool's own `online` flag (RIG004 is
-    /// offline though it shared six minutes earlier — the pool tracks the connection); owed +
-    /// still confirming = pending.
+    /// offline though it shared six minutes earlier); owed + still confirming = pending.
     @Test func peryn() throws {
-        let s = try #require(try PerynSource.parse(try Fixture.data("peryn_miner.json")))
+        let s = try stats("peryn")
         #expect(s.windows == [.hour, .day])
         #expect(close(s.pending, 0.83860819))
         #expect(close(s.paid, 24.1883303))
@@ -208,16 +119,70 @@ struct PoolParsingTests {
         #expect(close(s.liveRate, 2_374_365_596_771_335.5))
     }
 
-    /// 200 with zeros and no workers for an address the pool has never seen.
-    @Test func perynStrangerIsNotFound() throws {
-        #expect(try PerynSource.parse(try Fixture.data("peryn_miner_empty.json")) == nil)
-        // Known by its payouts alone: found, with no workers.
-        let paidOnly = Data(#"{"hashrate1h":0,"workers":[],"balance":{"owedPrl":"0","pendingPrl":"0","paidPrl":"2.5"},"payouts":[]}"#.utf8)
-        let s = try #require(try PerynSource.parse(paidOnly))
-        #expect(close(s.paid, 2.5) && s.workers.isEmpty)
-        // An unnamed rig still gets a row.
-        let unnamed = Data(#"{"workers":[{"name":"","online":true,"hashrate1h":5}]}"#.utf8)
-        #expect(try PerynSource.parse(unnamed)?.workers.map(\.name) == ["—"])
+    /// Pearlhash.io: its own 5-minute, 30-minute, 3-hour and 24-hour averages, per account and per
+    /// rig; the pool's own `online` flag; owed + pending = pending, the lifetime total = paid.
+    @Test func pearlhashIO() throws {
+        let s = try stats("pearlhashio")
+        #expect(s.windows == [.live, .m30, .h3, .day])
+        #expect(close(s.pending, 27.49746798))
+        #expect(close(s.paid, 359.04214001))
+        #expect(s.pendingKind == .pending)
+        #expect(s.workers.map(\.name) == ["rig-a", "rig-b", "rig-c", "rig-d"])
+        #expect(s.workers.map(\.online) == [true, true, true, false])
+        #expect(s.onlineCount == 3)
+        #expect(close(s.value(.live), 795_635_934_168_787.6))
+        #expect(close(s.value(.m30), 685_547_943_277_508.8))
+        #expect(close(s.value(.h3), 821_698_432_012_366.9))
+        #expect(close(s.value(.day), 913_125_674_447_642.9))
+        #expect(close(s.hr24hRaw, 913_125_674_447_642.9))
+        // The offline rig: 0 now, still in the 3h and 24h averages.
+        #expect(s.workers[3].instant == 0)
+        #expect(close(s.workers[3].rate(.h3), 89_446_492_599_164.02))
+        #expect(close(s.liveRate, 795_635_934_168_787.6))
+    }
+
+    /// Per-worker TH/s vs account raw H/s — the server sends both as raw H/s.
+    @Test func f2pool() throws {
+        let s = try stats("f2pool")
+        #expect(s.windows == [.m15, .day])
+        #expect(s.workers.map(\.name) == ["rig-a", "rig-b", "—"])
+        #expect(s.workers.map(\.online) == [true, false, false])
+        #expect(close(s.workers[0].rate(.m15), 12.51e12))
+        #expect(close(s.workers[1].rate(.day), 1234.5e12))
+        #expect(close(s.rates[.m15] ?? 0, 12_509_998_964_918.04))
+        #expect(close(s.value(.m15), (12.51 + 3.2) * 1e12))
+        #expect(close(s.pending, 0.43125))
+        #expect(s.pendingKind == .pending)
+        #expect(close(s.paid, 1003.90106604))
+    }
+
+    /// `missing` is the pool's definitive "never seen this identifier" (未在此矿池); anything that
+    /// isn't a well-formed ok reply is "couldn't tell", never an empty card.
+    @Test func missingAndMalformedReplies() throws {
+        #expect(try PearlHubPools.parse(Data(#"{"ok":true,"missing":true}"#.utf8)) == nil)
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data(#"{"ok":false,"error":"upstream"}"#.utf8)) }
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data(#"{"windows":["live"]}"#.utf8)) }
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data(#"{"ok":true,"workers":"x"}"#.utf8)) }
+        #expect(throws: (any Error).self) { try PearlHubPools.parse(Data("<html>".utf8)) }
+    }
+
+    /// A newer server may add a window or a pending kind this build doesn't know, or carry a rate
+    /// as null: the rest still reads; an unnamed worker still gets a row, online ones first.
+    @Test func unknownFieldsDegradeGracefully() throws {
+        let json = #"""
+        {"ok":true,"windows":["m5","live","day"],"rates":{"live":2,"m5":9,"day":null},
+         "pending":2.5,"pendingKind":"someday","paid":1,
+         "workers":[{"name":"z","online":false,"rates":{"live":0}},{"name":"","online":true,"rates":{"live":2,"m5":9}}]}
+        """#
+        let s = try #require(try PearlHubPools.parse(Data(json.utf8)))
+        #expect(s.windows == [.live, .day])
+        #expect(s.rates == [.live: 2])
+        #expect(s.pendingKind == .pending)
+        #expect(s.workers.map(\.name) == ["—", "z"])
+        #expect(s.workers[0].rates == [.live: 2])
+        #expect(s.liveRate == 2)
+        let estimate = try #require(try PearlHubPools.parse(Data(#"{"ok":true,"pendingKind":"todayEstimate","pending":2.5}"#.utf8)))
+        #expect(estimate.pendingKind == .todayEstimate && estimate.workers.isEmpty)
     }
 
     /// The hour stands in for "now" only on a pool with no sub-hour figure: a rig that HAS a live
@@ -226,42 +191,6 @@ struct PoolParsingTests {
         #expect(WatchWorker(name: "a", online: false, rates: [.live: 0, .hour: 7]).instant == 0)
         #expect(WatchWorker(name: "b", online: true, rates: [.hour: 7, .day: 9]).instant == 7)
         #expect(WatchWorker(name: "c", online: true, rates: [.m30: 0, .h3: 7]).instant == 0)
-    }
-
-    @Test func jetskiWorkerNames() {
-        #expect(JetskiSource.workerName("prl1pabc.rig-1") == "rig-1")
-        #expect(JetskiSource.workerName("prl1pabc.rig.gpu0") == "rig.gpu0")
-        #expect(JetskiSource.workerName("prl1pabc") == "prl1pabc")
-        #expect(JetskiSource.workerName("prl1pabc.") == "default")
-        #expect(JetskiSource.workerName(nil) == "default")
-    }
-
-    /// Per-worker TH/s vs account raw H/s, and a `status` that arrives as a string on one row —
-    /// which used to throw typeMismatch and blank the whole card.
-    @Test func f2poolUnitsAndMixedTypes() throws {
-        let w = try JSONDecoder().decode(F2WorkersResp.self, from: try Fixture.data("f2pool_workers.json"))
-        let rev = F2PoolSource.revenue(html: try Fixture.string("f2pool_page.html"))
-        #expect(close(rev.balance, 0.43125))
-        #expect(close(rev.estToday, 1234.5678))
-        let paid = try F2PoolSource.paid(from: try Fixture.data("f2pool_payouts.json"))
-        #expect(close(paid, 1003.90106604))
-
-        let s = try #require(F2PoolSource.stats(w, revenue: rev, paid: paid))
-        #expect(s.windows == [.m15, .day])
-        #expect(s.workers.map(\.name) == ["rig-a", "rig-b", "—"])
-        #expect(s.workers.map(\.online) == [true, false, false])
-        #expect(close(s.workers[0].rate(.m15), 12.51e12))
-        #expect(close(s.workers[1].rate(.day), 1234.5e12))          // "1,234.5" TH/s
-        #expect(close(s.rates[.m15] ?? 0, 12_509_998_964_918.04))  // account: raw H/s, NOT ×1e12
-        #expect(close(s.value(.m15), (12.51 + 3.2) * 1e12))
-        #expect(close(s.pending, 0.43125))
-        #expect(s.pendingKind == .pending)
-        #expect(close(s.paid, 1003.90106604))
-
-        // Before the 00:00 UTC settlement the balance is 0 → the day's estimate, relabelled.
-        let unsettled = try #require(F2PoolSource.stats(w, revenue: F2Revenue(balance: 0, estToday: 2.5), paid: 0))
-        #expect(close(unsettled.pending, 2.5))
-        #expect(unsettled.pendingKind == .todayEstimate)
     }
 
     @Test func f2poolRefAcceptsSharedLinks() {
